@@ -732,7 +732,14 @@
     wrap.className = 'msg ' + (isMe ? 'me' : 'them');
     const bubble = document.createElement('div');
     bubble.className = 'bubble' + (msg.kind === 'image' ? ' img-bubble' : '');
-    if (msg.kind === 'image') {
+    if (msg.kind === 'image' && typeof text === 'string' && text.startsWith('data:video')) {
+      const vid = document.createElement('video');
+      vid.src = text;
+      vid.controls = true;
+      vid.playsInline = true;
+      vid.preload = 'metadata';
+      bubble.appendChild(vid);
+    } else if (msg.kind === 'image') {
       const img = document.createElement('img');
       img.src = text;
       img.alt = 'Photo';
@@ -914,7 +921,7 @@
     el.renameInput.value = session.name;
     setStatus('Connected');
     renderMessages();
-    loadLocalArchive().then(() => { renderMessages(); startStream(); });
+    loadLocalArchive().then(() => { renderMessages(); startStream(); flushPendingShare(); });
   }
 
   el.joinBtn.addEventListener('click', async () => {
@@ -1239,13 +1246,96 @@
     el.imageInput.value = '';
     if (!file) return;
     try {
-      toast('Compressing photo…');
-      const dataUrl = await compressImage(file);
-      await sendMessage(dataUrl, 'image');
+      if (file.type.startsWith('video/')) {
+        if (file.size > SHARE_MAX_BYTES) { toast('Video too large (max 15 MB).'); return; }
+        toast('Sending video…');
+        const dataUrl = await readFileAsDataUrl(file);
+        await sendMessage(dataUrl, 'image');
+      } else {
+        toast('Compressing photo…');
+        const dataUrl = await compressImage(file);
+        await sendMessage(dataUrl, 'image');
+      }
     } catch (err) {
       toast(err.message || 'Could not attach image.');
     }
   });
+  // ---------------------------------------------------------------------------
+  // Shared media (Android share sheet + gallery videos)
+  // A shared photo/video travels as an 'image' kind message whose decrypted
+  // text is a data URL; the renderer turns data:video URLs into a player.
+  // ---------------------------------------------------------------------------
+  const SHARE_MAX_BYTES = 15 * 1024 * 1024;
+  let pendingShare = null;
+
+  function shareBridgePlugin() {
+    const Cap = window.Capacitor;
+    if (!Cap) return null;
+    if (Cap.Plugins && Cap.Plugins.ShareBridge) return Cap.Plugins.ShareBridge;
+    if (typeof Cap.registerPlugin === 'function') {
+      try { return Cap.registerPlugin('ShareBridge'); } catch { return null; }
+    }
+    return null;
+  }
+
+  function readFileAsDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(new Error('Could not read video.'));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function flushPendingShare() {
+    if (!pendingShare || !session || !cryptoKey) return;
+    const item = pendingShare;
+    pendingShare = null;
+    if (item.type === 'text') {
+      await sendMessage(item.text, 'text');
+      if (chatOpen) toast('Shared link sent.');
+    } else {
+      const dataUrl = 'data:' + item.mime + ';base64,' + item.base64;
+      await sendMessage(dataUrl, 'image');
+      if (chatOpen) toast(item.mime.startsWith('video') ? 'Video sent.' : 'Photo sent.');
+    }
+  }
+
+  function handleShared(payload) {
+    if (!payload || !payload.kind) return;
+    if (payload.kind === 'toolarge') {
+      if (chatOpen) toast('Shared video too large (max 15 MB).');
+      return;
+    }
+    if ((payload.kind === 'video' || payload.kind === 'image') && payload.base64) {
+      pendingShare = {
+        type: 'media',
+        mime: payload.mime || (payload.kind === 'video' ? 'video/mp4' : 'image/jpeg'),
+        base64: payload.base64
+      };
+    } else if (payload.kind === 'text' && payload.text) {
+      pendingShare = { type: 'text', text: String(payload.text).slice(0, 1000) };
+    } else {
+      return;
+    }
+    flushPendingShare();
+  }
+
+  let sharePollBusy = false;
+  async function pollShared() {
+    if (sharePollBusy) return;
+    const plugin = shareBridgePlugin();
+    if (!plugin || typeof plugin.getPendingShare !== 'function') return;
+    sharePollBusy = true;
+    try {
+      handleShared(await plugin.getPendingShare());
+    } catch { /* share bridge unavailable (web) */ }
+    sharePollBusy = false;
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) pollShared(); });
+  window.addEventListener('focus', pollShared);
+  pollShared();
+
   el.closeLightbox.addEventListener('click', () => el.lightbox.classList.add('hidden'));
   el.lightbox.addEventListener('click', (e) => { if (e.target === el.lightbox) el.lightbox.classList.add('hidden'); });
   el.msgInput.addEventListener('input', () => {
@@ -1294,10 +1384,11 @@
             await loadLocalArchive();
             renderMessages();
             startStream();
+            flushPendingShare();
           } catch { setStatus('Could not connect'); }
         })();
       } else {
-        loadLocalArchive().then(() => { renderMessages(); startStream(); });
+        loadLocalArchive().then(() => { renderMessages(); startStream(); flushPendingShare(); });
       }
     } else {
       el.gate.classList.remove('hidden');
