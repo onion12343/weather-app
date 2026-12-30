@@ -82,7 +82,7 @@
     closeOptions: $('closeOptions'), sheetRoom: $('sheetRoom'), optFriendCode: $('optFriendCode'), optCopyFriendBtn: $('optCopyFriendBtn'), renameInput: $('renameInput'),
     saveName: $('saveName'), patternSteps: $('patternSteps'), resetPattern: $('resetPattern'),
     setAutoCover: $('setAutoCover'), setIdle: $('setIdle'), copyInvite: $('copyInvite'), wipeBtn: $('wipeBtn'),
-    attachBtn: $('attachBtn'), imageInput: $('imageInput'), lightbox: $('lightbox'), lightboxImg: $('lightboxImg'),
+    attachBtn: $('attachBtn'), imageInput: $('imageInput'), micBtn: $('micBtn'), recBar: $('recBar'), recTime: $('recTime'), recCancelBtn: $('recCancelBtn'), recSendBtn: $('recSendBtn'), sendBtn: $('sendBtn'), lightbox: $('lightbox'), lightboxImg: $('lightboxImg'),
     closeLightbox: $('closeLightbox'), storageInfo: $('storageInfo'), setKeepDays: $('setKeepDays'),
     pruneBtn: $('pruneBtn'), serverUrlInput: $('serverUrlInput'), saveServerUrl: $('saveServerUrl'),
     desktopServerWrap: $('desktopServerWrap'), desktopServerInput: $('desktopServerInput'),
@@ -726,13 +726,153 @@
 
   function setStatus(text) { el.chatStatus.textContent = text; }
 
+  // ---------------------------------------------------------------------------
+  // Links + previews in text messages. Built with DOM nodes only (never
+  // innerHTML) so message text can never inject markup.
+  // ---------------------------------------------------------------------------
+  const linkPreviewCache = readJson('weather_link_preview_v1', {});
+  const previewInFlight = new Set();
+
+  function cleanUrl(raw) {
+    let url = raw;
+    while (url && /[.,;:!?]$/.test(url)) url = url.slice(0, -1);
+    while (url.endsWith(')') && !url.includes('(')) url = url.slice(0, -1);
+    while (url.endsWith(']') && !url.includes('[')) url = url.slice(0, -1);
+    return url;
+  }
+
+  function fillTextWithLinks(bubble, text) {
+    const str = String(text);
+    let last = 0;
+    let firstUrl = null;
+    for (const m of str.matchAll(/https?:\/\/[^\s<>"']+/g)) {
+      const url = cleanUrl(m[0]);
+      if (!url) continue;
+      if (!firstUrl) firstUrl = url;
+      if (m.index > last) bubble.appendChild(document.createTextNode(str.slice(last, m.index)));
+      const a = document.createElement('a');
+      a.href = url;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.className = 'msg-link';
+      a.textContent = url;
+      bubble.appendChild(a);
+      last = m.index + url.length;
+    }
+    if (last < str.length) bubble.appendChild(document.createTextNode(str.slice(last)));
+    if (firstUrl) bubble.appendChild(buildLinkPreview(firstUrl));
+  }
+
+  function buildLinkPreview(url) {
+    const wrap = document.createElement('div');
+    wrap.className = 'link-preview';
+    const cached = linkPreviewCache[url];
+    paintPreview(wrap, url, cached || null);
+    if (!cached && !previewInFlight.has(url)) {
+      previewInFlight.add(url);
+      fetchLinkPreview(url).then((p) => {
+        previewInFlight.delete(url);
+        if (wrap.isConnected) paintPreview(wrap, url, p);
+      }).catch(() => previewInFlight.delete(url));
+    }
+    return wrap;
+  }
+
+  function paintPreview(wrap, url, p) {
+    wrap.textContent = '';
+    let domain = '';
+    try { domain = new URL(url).hostname.replace(/^www\./, ''); } catch { domain = ''; }
+    if (p && p.image) {
+      const img = document.createElement('img');
+      img.src = p.image;
+      img.alt = '';
+      img.loading = 'lazy';
+      img.addEventListener('error', () => img.remove());
+      wrap.appendChild(img);
+    }
+    const body = document.createElement('div');
+    body.className = 'lp-body';
+    const title = document.createElement('div');
+    title.className = 'lp-title';
+    title.textContent = (p && p.title) || domain || url;
+    const desc = document.createElement('div');
+    desc.className = 'lp-desc';
+    desc.textContent = (p && p.description) || '';
+    if (!desc.textContent) desc.classList.add('hidden');
+    const dom = document.createElement('div');
+    dom.className = 'lp-domain';
+    dom.textContent = domain;
+    body.append(title, desc, dom);
+    wrap.appendChild(body);
+    wrap.title = url;
+    wrap.onclick = () => window.open(url, '_blank', 'noopener');
+  }
+
+  async function fetchLinkPreview(url) {
+    let p = await fetchDirectPreview(url).catch(() => null);
+    if (!p || (!p.title && !p.image && !p.description)) {
+      p = await fetchMicrolinkPreview(url).catch(() => null);
+    }
+    const store = p && (p.title || p.image || p.description) ? p : { title: '', description: '', image: '' };
+    linkPreviewCache[url] = store;
+    const keys = Object.keys(linkPreviewCache);
+    if (keys.length > 200) delete linkPreviewCache[keys[0]];
+    try { writeJson('weather_link_preview_v1', linkPreviewCache); } catch { /* storage full/unavailable */ }
+    return store;
+  }
+
+  function fetchWithTimeout(url, opts, ms) {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), ms);
+    return fetch(url, { ...opts, signal: ctrl.signal }).finally(() => clearTimeout(t));
+  }
+
+  function fetchDirectPreview(url) {
+    return fetchWithTimeout(url, { mode: 'cors' }, 4000)
+      .then((r) => r.text())
+      .then((html) => {
+        const doc = new DOMParser().parseFromString(html.slice(0, 200000), 'text/html');
+        const meta = (sel) => {
+          const el = doc.querySelector(sel);
+          return el ? (el.getAttribute('content') || '').trim() : '';
+        };
+        const abs = (v) => { try { return new URL(v, url).href; } catch { return ''; } };
+        const image = abs(meta('meta[property="og:image"]') || meta('meta[name="twitter:image"]'));
+        return {
+          title: meta('meta[property="og:title"]') || meta('meta[name="twitter:title"]') || doc.title || '',
+          description: meta('meta[property="og:description"]') || meta('meta[name="description"]') || '',
+          image: /^https?:\/\//.test(image) ? image : ''
+        };
+      });
+  }
+
+  function fetchMicrolinkPreview(url) {
+    return fetchWithTimeout('https://api.microlink.io/?url=' + encodeURIComponent(url), {}, 6000)
+      .then((r) => r.json())
+      .then((j) => {
+        const d = (j && j.data) || {};
+        const image = d.image && d.image.url ? String(d.image.url) : '';
+        return {
+          title: String(d.title || ''),
+          description: String(d.description || ''),
+          image: /^https?:\/\//.test(image) ? image : ''
+        };
+      });
+  }
+
   function messageElement(msg, text) {
     const isMe = msg.deviceId ? msg.deviceId === deviceId : (session && msg.sender === session.name);
     const wrap = document.createElement('div');
     wrap.className = 'msg ' + (isMe ? 'me' : 'them');
     const bubble = document.createElement('div');
     bubble.className = 'bubble' + (msg.kind === 'image' ? ' img-bubble' : '');
-    if (msg.kind === 'image' && typeof text === 'string' && text.startsWith('data:video')) {
+    if (msg.kind === 'image' && typeof text === 'string' && text.startsWith('data:audio')) {
+      const au = document.createElement('audio');
+      au.src = text;
+      au.controls = true;
+      au.preload = 'metadata';
+      bubble.appendChild(au);
+    } else if (msg.kind === 'image' && typeof text === 'string' && text.startsWith('data:video')) {
       const vid = document.createElement('video');
       vid.src = text;
       vid.controls = true;
@@ -750,7 +890,7 @@
       });
       bubble.appendChild(img);
     } else {
-      bubble.textContent = text;
+      fillTextWithLinks(bubble, text);
     }
     const meta = document.createElement('div');
     meta.className = 'meta';
@@ -1118,6 +1258,7 @@
   async function startCall(mode) {
     if (!session || !cryptoKey) { toast('Open the chat first'); return; }
     if (callState !== 'idle') { toast(callState === 'incoming' ? 'Accept or decline the incoming call first' : 'A call is already in progress'); return; }
+    discardRecording();
     callMode = mode;
     activeCallId = Array.from(crypto.getRandomValues(new Uint8Array(12))).map((b) => b.toString(16).padStart(2, '0')).join('');
     pendingOffer = null; remoteIceQueue = []; remoteStream = null;
@@ -1240,6 +1381,115 @@
     el.msgInput.style.height = 'auto';
     await sendMessage(text, 'text');
   });
+  // ---------------------------------------------------------------------------
+  // Voice memos: tap mic -> recording bar -> send/cancel. A memo travels as
+  // an 'image' kind message whose decrypted text is an audio data URL; the
+  // renderer turns data:audio URLs into an <audio> player.
+  // ---------------------------------------------------------------------------
+  const REC_MAX_MS = 120000;
+  let recStream = null;
+  let recRecorder = null;
+  let recChunks = [];
+  let recStartedAt = 0;
+  let recTimerId = null;
+  let recAutoId = null;
+
+  function pickAudioMime() {
+    const candidates = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/ogg'];
+    try {
+      if (window.MediaRecorder && MediaRecorder.isTypeSupported) {
+        for (const c of candidates) if (MediaRecorder.isTypeSupported(c)) return c;
+      }
+    } catch { /* fall through to default */ }
+    return '';
+  }
+
+  function setComposerRecording(on) {
+    el.attachBtn.classList.toggle('hidden', on);
+    el.msgInput.classList.toggle('hidden', on);
+    el.micBtn.classList.toggle('hidden', on);
+    el.sendBtn.classList.toggle('hidden', on);
+    el.recBar.classList.toggle('hidden', !on);
+  }
+
+  function formatRecTime(ms) {
+    const s = Math.floor(ms / 1000);
+    return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+  }
+
+  function cleanupRecording() {
+    clearInterval(recTimerId); recTimerId = null;
+    clearTimeout(recAutoId); recAutoId = null;
+    if (recStream) { recStream.getTracks().forEach((t) => t.stop()); recStream = null; }
+    recRecorder = null;
+    recChunks = [];
+    setComposerRecording(false);
+  }
+
+  function discardRecording() {
+    if (!recRecorder && !recStream) return;
+    try { if (recRecorder && recRecorder.state !== 'inactive') recRecorder.stop(); } catch { /* ignore */ }
+    cleanupRecording();
+  }
+
+  async function startRecording() {
+    if (recRecorder || callState !== 'idle') return;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) {
+      toast('Voice memos are not supported on this device.');
+      return;
+    }
+    try {
+      recStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch {
+      toast('Microphone permission denied — allow mic access for Weather.');
+      return;
+    }
+    const mime = pickAudioMime();
+    recChunks = [];
+    try {
+      recRecorder = mime ? new MediaRecorder(recStream, { mimeType: mime }) : new MediaRecorder(recStream);
+    } catch {
+      cleanupRecording();
+      toast('Could not start recording on this device.');
+      return;
+    }
+    recRecorder.ondataavailable = (e) => { if (e.data && e.data.size) recChunks.push(e.data); };
+    recRecorder.onstop = finishRecording;
+    recRecorder.start(250);
+    recStartedAt = Date.now();
+    el.recTime.textContent = '00:00';
+    setComposerRecording(true);
+    recTimerId = setInterval(() => { el.recTime.textContent = formatRecTime(Date.now() - recStartedAt); }, 250);
+    recAutoId = setTimeout(() => stopRecording(true), REC_MAX_MS);
+  }
+
+  function stopRecording(send) {
+    if (!recRecorder) return;
+    recRecorder._recSend = send;
+    try { recRecorder.stop(); } catch { cleanupRecording(); }
+  }
+
+  async function finishRecording() {
+    const send = !!(recRecorder && recRecorder._recSend);
+    const mime = (recRecorder && recRecorder.mimeType) || 'audio/mp4';
+    const chunks = recChunks.slice();
+    cleanupRecording();
+    if (!send || !chunks.length) return;
+    try {
+      const blob = new Blob(chunks, { type: mime });
+      if (blob.size > 8 * 1024 * 1024) { toast('Voice memo too large.'); return; }
+      const dataUrl = await readFileAsDataUrl(blob);
+      await sendMessage(dataUrl, 'image');
+      if (chatOpen) toast('Voice memo sent.');
+    } catch (err) {
+      toast(err.message || 'Could not send voice memo.');
+    }
+  }
+
+  el.micBtn.addEventListener('click', startRecording);
+  el.recCancelBtn.addEventListener('click', () => stopRecording(false));
+  el.recSendBtn.addEventListener('click', () => stopRecording(true));
+
   el.attachBtn.addEventListener('click', () => el.imageInput.click());
   el.imageInput.addEventListener('change', async () => {
     const file = el.imageInput.files && el.imageInput.files[0];
@@ -1408,6 +1658,7 @@
     resetIdleTimer();
   }
   function lockChat() {
+    discardRecording();
     chatOpen = false;
     closeOptions();
     startStream();

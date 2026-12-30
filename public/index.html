@@ -163,9 +163,24 @@
         </button>
         <input id="imageInput" type="file" accept="image/*,video/*" class="hidden">
         <textarea id="msgInput" rows="1" placeholder="Message" maxlength="2000"></textarea>
+        <button type="button" id="micBtn" class="attach-btn" aria-label="Voice memo">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+        </button>
         <button type="submit" id="sendBtn" class="send-btn" aria-label="Send">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12l16-8-6 16-2.5-6.5L4 12z"/></svg>
         </button>
+        <div id="recBar" class="rec-bar hidden">
+          <span class="rec-dot"></span>
+          <span id="recTime" class="rec-time">00:00</span>
+          <span class="rec-label">Recording</span>
+          <span class="rec-flex"></span>
+          <button type="button" id="recCancelBtn" class="rec-btn rec-cancel" aria-label="Discard recording">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+          </button>
+          <button type="button" id="recSendBtn" class="rec-btn rec-send" aria-label="Send voice memo">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+          </button>
+        </div>
       </form>
     </div>
 
