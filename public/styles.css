@@ -49,7 +49,7 @@ button { cursor: pointer; border: 0; background: none; }
   flex: 0 0 auto; height: 56px; padding-top: env(safe-area-inset-top); min-height: calc(56px + env(safe-area-inset-top));
   display: flex; align-items: center; justify-content: space-between; padding-left: 14px; padding-right: 8px;
 }
-.city-btn { display: flex; align-items: center; gap: 6px; color: #fff; font-size: 18px; font-weight: 600; padding: 8px 6px; border-radius: 8px; }
+.city-btn { display: flex; align-items: center; gap: 6px; margin-left: 2px; color: #fff; font-size: 18px; font-weight: 600; padding: 8px 6px; border-radius: 8px; }
 .city-btn svg { width: 17px; height: 17px; fill: none; stroke: #fff; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .w-actions { display: flex; align-items: center; gap: 2px; }
 .icon-btn { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; color: #fff; }
@@ -59,7 +59,7 @@ button { cursor: pointer; border: 0; background: none; }
 
 .popover-wrap { position: relative; z-index: 5; flex: 0 0 0; }
 .popover {
-  position: absolute; top: 4px; right: 10px; width: 232px; background: var(--surface);
+  position: absolute; top: 4px; left: 10px; width: 232px; background: var(--surface);
   border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); padding: 6px; overflow: hidden;
 }
 .pop-wide { width: min(310px, calc(100vw - 32px)); }
