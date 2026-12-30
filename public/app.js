@@ -10,6 +10,9 @@
   const SESSION_KEY = 'weather_session_v3';
   const DEVICE_KEY = 'weather_device_v3';
   const SERVER_KEY = 'weather_server_v3';
+  const FRIEND_CODE_KEY = 'weather_friend_code_v1';
+  const NAME_KEY = 'weather_name_v1';
+  let friendCode = localStorage.getItem(FRIEND_CODE_KEY) || '';
   let apiBase = localStorage.getItem(SERVER_KEY) || 'https://weather-relay.kurtdanielrobinion.workers.dev';
   const NATIVE_APP = !!(window.weatherDesktop ||
     (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()));
@@ -68,9 +71,11 @@
     tSunrise: $('tSunrise'), tSunset: $('tSunset'), tPressure: $('tPressure'),
     roomInput: $('roomInput'), passInput: $('passInput'), nameInput: $('nameInput'),
     gateError: $('gateError'), joinBtn: $('joinBtn'), createBtn: $('createBtn'),
+    friendCodeText: $('friendCodeText'), createFriendBtn: $('createFriendBtn'), copyFriendBtn: $('copyFriendBtn'),
+    friendInput: $('friendInput'), addFriendBtn: $('addFriendBtn'),
     chatStatus: $('chatStatus'), messages: $('messages'), composer: $('composer'), msgInput: $('msgInput'),
     coverBtn: $('coverBtn'), chatMenuBtn: $('chatMenuBtn'), optionsSheet: $('optionsSheet'),
-    closeOptions: $('closeOptions'), sheetRoom: $('sheetRoom'), renameInput: $('renameInput'),
+    closeOptions: $('closeOptions'), sheetRoom: $('sheetRoom'), optFriendCode: $('optFriendCode'), optCopyFriendBtn: $('optCopyFriendBtn'), renameInput: $('renameInput'),
     saveName: $('saveName'), patternSteps: $('patternSteps'), resetPattern: $('resetPattern'),
     setAutoCover: $('setAutoCover'), setIdle: $('setIdle'), copyInvite: $('copyInvite'), wipeBtn: $('wipeBtn'),
     attachBtn: $('attachBtn'), imageInput: $('imageInput'), lightbox: $('lightbox'), lightboxImg: $('lightboxImg'),
@@ -439,6 +444,54 @@
     for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
     return out;
   }
+  // ---------------------------------------------------------------------------
+  // Friend codes: one permanent code per pair. The code itself is the secret —
+  // the room + passphrase are derived from it deterministically, so both phones
+  // derive the same room/key and no separate passphrase needs sharing.
+  // ---------------------------------------------------------------------------
+  function base32Encode(bytes) {
+    const alpha = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+    let bits = 0, value = 0, out = '';
+    for (const b of bytes) {
+      value = (value << 8) | b;
+      bits += 8;
+      while (bits >= 5) {
+        bits -= 5;
+        out += alpha[(value >>> bits) & 31];
+      }
+      value &= (1 << bits) - 1;
+    }
+    if (bits > 0) out += alpha[(value << (5 - bits)) & 31];
+    return out;
+  }
+  function formatFriendCode(code) {
+    return code ? code.replace(/(.{4})/g, '$1-').replace(/-$/, '') : '';
+  }
+  function showFriendCode() {
+    const label = friendCode ? formatFriendCode(friendCode) : 'Not created yet';
+    if (el.friendCodeText) el.friendCodeText.textContent = label;
+    if (el.optFriendCode) el.optFriendCode.textContent = label;
+    if (el.copyFriendBtn) el.copyFriendBtn.disabled = !friendCode;
+    if (el.optCopyFriendBtn) el.optCopyFriendBtn.disabled = !friendCode;
+  }
+  async function friendCodeToRoomPass(code) {
+    if (!window.isSecureContext || !crypto.subtle) {
+      throw new Error('Encryption needs HTTPS. Open the app over an https:// link.');
+    }
+    const digest = await crypto.subtle.digest('SHA-256', enc.encode('weather-friend-v1:' + code));
+    const hex = Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('');
+    return { room: hex.slice(0, 10).toUpperCase(), pass: hex.slice(10, 58) };
+  }
+  async function copyFriendCode() {
+    if (!friendCode) return;
+    const text = formatFriendCode(friendCode);
+    try {
+      await navigator.clipboard.writeText(text);
+      toast('Friend code copied');
+    } catch {
+      window.prompt('Copy your friend code:', text);
+    }
+  }
   async function deriveKey(room, passphrase) {
     if (!window.isSecureContext || !crypto.subtle) {
       throw new Error('Encryption needs HTTPS. Open the app over an https:// link.');
@@ -796,6 +849,10 @@
     el.joinBtn.disabled = true;
     try {
       await joinRoom(el.roomInput.value, el.passInput.value, el.nameInput.value);
+      localStorage.setItem(NAME_KEY, session.name);
+      friendCode = '';
+      localStorage.removeItem(FRIEND_CODE_KEY);
+      showFriendCode();
     } catch (err) {
       el.gateError.textContent = err.message || 'Could not connect.';
     } finally { el.joinBtn.disabled = false; }
@@ -814,6 +871,45 @@
     if (!el.nameInput.value.trim()) el.nameInput.value = 'Me';
     el.gateError.textContent = '';
     toast('Room created — share the code and passphrase, then tap Open messages.');
+  });
+
+  el.createFriendBtn.addEventListener('click', () => {
+    if (!friendCode) {
+      friendCode = base32Encode(crypto.getRandomValues(new Uint8Array(20)));
+      localStorage.setItem(FRIEND_CODE_KEY, friendCode);
+    }
+    showFriendCode();
+    if (el.friendInput) el.friendInput.value = formatFriendCode(friendCode);
+    el.gateError.textContent = '';
+    toast('Tap Add friend below to enter your room — and send this code to your friend');
+  });
+
+  el.copyFriendBtn.addEventListener('click', () => { copyFriendCode(); });
+  if (el.optCopyFriendBtn) el.optCopyFriendBtn.addEventListener('click', () => { copyFriendCode(); });
+
+  el.addFriendBtn.addEventListener('click', async () => {
+    el.gateError.textContent = '';
+    const code = (el.friendInput.value || '').toUpperCase().replace(/[^A-Z2-7]/g, '');
+    if (!/^[A-Z2-7]{32}$/.test(code)) {
+      el.gateError.textContent = 'Friend code should be 32 letters/numbers — copy it exactly.';
+      return;
+    }
+    const name = el.nameInput.value.trim() || localStorage.getItem(NAME_KEY) || 'Me';
+    el.nameInput.value = name;
+    el.addFriendBtn.disabled = true;
+    try {
+      const pair = await friendCodeToRoomPass(code);
+      await joinRoom(pair.room, pair.pass, name);
+      friendCode = code;
+      localStorage.setItem(FRIEND_CODE_KEY, code);
+      localStorage.setItem(NAME_KEY, name);
+      showFriendCode();
+      toast('Friend added — you can chat now');
+    } catch (err) {
+      el.gateError.textContent = err.message || 'Could not connect.';
+    } finally {
+      el.addFriendBtn.disabled = false;
+    }
   });
 
   el.composer.addEventListener('submit', async (e) => {
@@ -895,7 +991,9 @@
       el.room.classList.add('hidden');
       el.roomInput.value = '';
       el.passInput.value = '';
-      el.nameInput.value = '';
+      el.friendInput.value = '';
+      el.nameInput.value = localStorage.getItem(NAME_KEY) || '';
+      showFriendCode();
       el.desktopServerWrap.classList.toggle('hidden', !NATIVE_APP);
       el.desktopServerInput.value = apiBase || (window.weatherDesktop && window.weatherDesktop.defaultServer) || '';
       el.gateError.textContent = '';
@@ -1012,6 +1110,9 @@
   el.wipeBtn.addEventListener('click', async () => {
     const room = session && session.room;
     localStorage.removeItem(SESSION_KEY);
+    localStorage.removeItem(FRIEND_CODE_KEY);
+    friendCode = '';
+    showFriendCode();
     session = null;
     cryptoKey = null;
     currentToken = null;

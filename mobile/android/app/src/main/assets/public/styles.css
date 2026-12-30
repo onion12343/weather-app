@@ -136,6 +136,15 @@ button { cursor: pointer; border: 0; background: none; }
 .gate-error { color: #d94b4b; font-size: 12px; min-height: 18px; margin-top: 8px; }
 .primary-btn { width: 100%; height: 46px; border-radius: 11px; background: var(--accent); color: var(--accent-text); font-size: 15px; font-weight: 600; margin-top: 4px; }
 .secondary-btn { width: 100%; height: 44px; border-radius: 11px; background: var(--key-op); color: var(--accent); font-size: 14px; font-weight: 600; margin-top: 9px; }
+.friend-code { background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px; padding: 12px 10px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 14px; letter-spacing: .05em; line-height: 1.5; text-align: center; word-break: break-all; user-select: text; }
+.friend-actions { display: flex; gap: 8px; margin-top: 8px; }
+.friend-btn { margin-top: 0; }
+.friend-btn:disabled { opacity: .45; }
+.friend-actions .primary-btn { flex: 1.4; }
+.friend-actions .secondary-btn { flex: 1; margin-top: 0; }
+.friend-hint { margin-top: 8px; }
+.gate-advanced { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 10px; }
+.gate-advanced summary { font-size: 13px; font-weight: 600; color: var(--muted); cursor: pointer; }
 .danger-btn { width: 100%; height: 42px; border-radius: 11px; background: transparent; color: #d94b4b; font-size: 14px; font-weight: 600; margin-top: 10px; border: 1px solid var(--line); }
 
 .room { flex: 1; display: flex; flex-direction: column; min-height: 0; }
