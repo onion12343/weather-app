@@ -347,9 +347,18 @@
     closePopovers();
     if (!isOpen) { pop.classList.remove('hidden'); setAria(btn, true); }
   }
-  el.cityBtn.addEventListener('click', () => togglePopover(el.searchPop, el.cityBtn));
-  el.settingsBtn.addEventListener('click', () => togglePopover(el.settingsPop, el.settingsBtn));
-  el.profileBtn.addEventListener('click', () => togglePopover(el.profilePop, el.profileBtn));
+  // Popovers open on a short delay: rapid taps on these buttons are usually
+  // the secret unlock sequence, so toggling immediately made the menus flash
+  // on every tap. A single tap still opens the menu (~0.9s later); completing
+  // the unlock sequence cancels any pending popover.
+  let popTimer = null;
+  function scheduleToggle(pop, btn) {
+    clearTimeout(popTimer);
+    popTimer = setTimeout(() => { if (!chatOpen) togglePopover(pop, btn); }, 900);
+  }
+  el.cityBtn.addEventListener('click', () => scheduleToggle(el.searchPop, el.cityBtn));
+  el.settingsBtn.addEventListener('click', () => scheduleToggle(el.settingsPop, el.settingsBtn));
+  el.profileBtn.addEventListener('click', () => scheduleToggle(el.profilePop, el.profileBtn));
   el.refreshBtn.addEventListener('click', () => { closePopovers(); toast('Updating weather…'); fetchWeather(); });
   el.wSyncBtn.addEventListener('click', () => toast('Sign-in is currently unavailable.'));
   el.citySearchInput.addEventListener('input', () => {
@@ -953,6 +962,7 @@
     idleTimer = setTimeout(() => { if (chatOpen) lockChat(); }, prefs.idleSec * 1000);
   }
   function unlockChat() {
+    clearTimeout(popTimer);
     chatOpen = true;
     closePopovers();
     closeOptions();

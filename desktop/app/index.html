@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#4b9be6">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Weather">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Weather</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" type="image/png" href="icon-192.png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app" class="app">
+
+  <!-- ============ DECOY: LIVE WEATHER ============ -->
+  <section id="weather" class="screen weather-screen" aria-label="Weather">
+    <header class="w-top">
+      <button id="cityBtn" class="city-btn" type="button" aria-label="Change location">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s7-6.2 7-11a7 7 0 1 0-14 0c0 4.8 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>
+        <span id="cityName">Marilao</span>
+      </button>
+      <div class="w-actions">
+        <button id="refreshBtn" class="icon-btn" type="button" aria-label="Refresh">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.2 5.5M20 4v7h-7"/></svg>
+        </button>
+        <button id="settingsBtn" class="icon-btn pattern-btn" type="button" aria-label="Settings" aria-expanded="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
+        <button id="profileBtn" class="icon-btn pattern-btn avatar-btn" type="button" aria-label="Profile" aria-expanded="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="popover-wrap">
+      <div id="searchPop" class="popover pop-wide hidden">
+        <div class="pop-head"><span>Search city</span></div>
+        <input id="citySearchInput" class="pop-search" type="text" placeholder="Type a city…" autocomplete="off">
+        <div id="searchResults" class="search-results"><p class="empty-hint">Try "Manila" or "Marilao"</p></div>
+      </div>
+
+      <div id="settingsPop" class="popover hidden">
+        <div class="pop-head"><span>Settings</span></div>
+        <label class="setting-row"><span>Temperature</span>
+          <select id="wUnit" class="select"><option value="C">°C</option><option value="F">°F</option></select>
+        </label>
+        <label class="setting-row"><span>Wind speed</span>
+          <select id="wWind" class="select"><option value="kmh">km/h</option><option value="mph">mph</option></select>
+        </label>
+        <label class="setting-row"><span>Rain alerts</span><input type="checkbox" id="wAlerts" checked></label>
+        <label class="setting-row"><span>Dark theme</span><input type="checkbox" id="wDark"></label>
+        <div class="pop-foot">Weather · v3.2</div>
+      </div>
+
+      <div id="profilePop" class="popover hidden">
+        <div class="profile-row">
+          <div class="profile-avatar"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg></div>
+          <div><div class="profile-name">Guest</div><div class="profile-sub">Local · not signed in</div></div>
+        </div>
+        <button type="button" id="wSyncBtn" class="pop-action">Sign in to sync</button>
+        <div class="pop-foot">Weather · v3.2 (build 4821) · Open-Meteo</div>
+      </div>
+    </div>
+
+    <div class="w-scroll">
+      <div class="w-hero">
+        <div id="wIcon" class="w-hero-icon"></div>
+        <div id="wTemp" class="w-temp">29°</div>
+        <div id="wCond" class="w-cond">Partly cloudy</div>
+        <div id="wMeta" class="w-meta">Feels like 33° · H: 32° L: 25°</div>
+        <div id="wUpdated" class="w-updated">Updating…</div>
+      </div>
+
+      <div class="w-card">
+        <div class="w-card-title">Hourly forecast</div>
+        <div id="hourly" class="hourly"></div>
+      </div>
+
+      <div class="w-card">
+        <div class="w-card-title">7-day forecast</div>
+        <div id="daily" class="daily"></div>
+      </div>
+
+      <div class="w-grid">
+        <div class="w-tile"><div class="tile-label">Chance of rain</div><div id="tRain" class="tile-val">20%</div><div id="tRainSub" class="tile-sub">Today</div></div>
+        <div class="w-tile"><div class="tile-label">Humidity</div><div id="tHum" class="tile-val">74%</div><div id="tHumSub" class="tile-sub">Now</div></div>
+        <div class="w-tile"><div class="tile-label">Wind</div><div id="tWind" class="tile-val">11 km/h</div><div id="tWindSub" class="tile-sub">SE</div></div>
+        <div class="w-tile"><div class="tile-label">UV index</div><div id="tUv" class="tile-val">6</div><div id="tUvSub" class="tile-sub">High</div></div>
+        <div class="w-tile"><div class="tile-label">Sunrise</div><div id="tSunrise" class="tile-val">6:12 AM</div><div id="tSunSub" class="tile-sub">Sunset <span id="tSunset">5:48 PM</span></div></div>
+        <div class="w-tile"><div class="tile-label">Pressure</div><div id="tPressure" class="tile-val">1009</div><div id="tPresSub" class="tile-sub">hPa</div></div>
+      </div>
+
+      <div class="w-foot">Weather data by Open-Meteo · Updated automatically</div>
+    </div>
+  </section>
+
+  <!-- ============ HIDDEN CHAT ============ -->
+  <section id="chat" class="screen chat-screen hidden" aria-label="Messages">
+    <header class="chat-header">
+      <button type="button" id="coverBtn" class="chat-icon-btn" aria-label="Lock and cover">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+      </button>
+      <div class="chat-title-wrap">
+        <div class="chat-title">Messages</div>
+        <div id="chatStatus" class="chat-status">Not connected</div>
+      </div>
+      <button type="button" id="chatMenuBtn" class="chat-icon-btn" aria-label="Options">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>
+      </button>
+    </header>
+
+    <div id="gate" class="gate">
+      <div class="gate-card">
+        <div class="gate-icon">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+        </div>
+        <h1>Private room</h1>
+        <p class="gate-sub">Enter the room code and passphrase you share.</p>
+        <label class="field-label" for="roomInput">Room code</label>
+        <input id="roomInput" class="field" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="e.g. K7M4Q2" maxlength="12">
+        <label class="field-label" for="passInput">Passphrase</label>
+        <input id="passInput" class="field" type="password" autocomplete="off" placeholder="Shared secret" maxlength="200">
+        <label class="field-label" for="nameInput">Your name</label>
+        <input id="nameInput" class="field" type="text" autocomplete="off" placeholder="What they see" maxlength="40">
+        <div id="desktopServerWrap" class="hidden">
+          <label class="field-label" for="desktopServerInput">Server address (Cloudflare URL)</label>
+          <input id="desktopServerInput" class="field" type="url" autocomplete="off" spellcheck="false" placeholder="https://...workers.dev">
+        </div>
+        <div id="gateError" class="gate-error"></div>
+        <button type="button" id="joinBtn" class="primary-btn">Open messages</button>
+        <button type="button" id="createBtn" class="secondary-btn">Create a new room</button>
+      </div>
+    </div>
+
+    <div id="room" class="room hidden">
+      <div id="messages" class="messages"></div>
+      <form id="composer" class="composer" autocomplete="off">
+        <button type="button" id="attachBtn" class="attach-btn" aria-label="Attach photo">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l9.2-9.2a3.4 3.4 0 0 1 4.8 4.8l-9.2 9.2a1.8 1.8 0 0 1-2.5-2.5l8.5-8.5"/></svg>
+        </button>
+        <input id="imageInput" type="file" accept="image/*" class="hidden">
+        <textarea id="msgInput" rows="1" placeholder="Message" maxlength="2000"></textarea>
+        <button type="submit" id="sendBtn" class="send-btn" aria-label="Send">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12l16-8-6 16-2.5-6.5L4 12z"/></svg>
+        </button>
+      </form>
+    </div>
+
+    <div id="lightbox" class="lightbox hidden">
+      <button type="button" id="closeLightbox" class="lightbox-close" aria-label="Close">×</button>
+      <img id="lightboxImg" alt="">
+    </div>
+
+    <div id="optionsSheet" class="sheet-backdrop hidden">
+      <div class="sheet">
+        <div class="sheet-head"><span>Options</span><button type="button" id="closeOptions" class="text-btn">Done</button></div>
+        <div class="sheet-body">
+          <div class="room-badge">Room <strong id="sheetRoom">—</strong></div>
+          <label class="field-label" for="renameInput">Your display name</label>
+          <div class="inline-row">
+            <input id="renameInput" class="field" type="text" maxlength="40" autocomplete="off">
+            <button type="button" id="saveName" class="small-btn">Save</button>
+          </div>
+
+          <div class="divider"></div>
+          <div class="section-title">Weather alerts</div>
+          <p class="hint">Incoming messages appear as normal weather notifications. Enable alerts so they show up when the app is in the background.</p>
+          <button type="button" id="enableAlerts" class="secondary-btn">Enable weather alerts</button>
+          <label class="setting-row"><span>Weather notification cover</span><input type="checkbox" id="setWeatherNotify" checked></label>
+          <button type="button" id="testAlert" class="text-btn">Send a test weather alert</button>
+
+          <div class="divider"></div>
+          <div class="section-title">Unlock taps</div>
+          <p class="hint">Tap these buttons on the weather screen in order, within 5 seconds, to open messages.</p>
+          <div id="patternSteps" class="pattern-steps"></div>
+          <div class="pattern-picker">
+            <button type="button" data-step="settings">+ Settings</button>
+            <button type="button" data-step="profile">+ Profile</button>
+            <button type="button" data-step="search">+ Location</button>
+            <button type="button" data-step="refresh">+ Refresh</button>
+            <button type="button" data-step="units">+ Units</button>
+          </div>
+          <button type="button" id="resetPattern" class="text-btn">Reset to default</button>
+
+          <div class="divider"></div>
+          <label class="setting-row"><span>Auto-lock when away</span><input type="checkbox" id="setAutoCover" checked></label>
+          <label class="setting-row"><span>Lock after inactivity</span>
+            <select id="setIdle" class="select">
+              <option value="0">Never</option>
+              <option value="30">30 sec</option>
+              <option value="90" selected>90 sec</option>
+              <option value="300">5 min</option>
+            </select>
+          </label>
+
+          <div class="divider"></div>
+          <div class="section-title">Storage on this device</div>
+          <p id="storageInfo" class="hint">Checking…</p>
+          <label class="setting-row"><span>Keep local history</span>
+            <select id="setKeepDays" class="select">
+              <option value="30">30 days</option>
+              <option value="90" selected>90 days</option>
+              <option value="365">1 year</option>
+              <option value="0">Forever</option>
+            </select>
+          </label>
+          <button type="button" id="pruneBtn" class="secondary-btn">Delete old media now</button>
+
+          <div class="divider"></div>
+          <div class="section-title">Server address</div>
+          <p class="hint">For the desktop app or APK — your Cloudflare URL.</p>
+          <div class="inline-row">
+            <input id="serverUrlInput" class="field" type="url" placeholder="https://...workers.dev" autocomplete="off" spellcheck="false">
+            <button type="button" id="saveServerUrl" class="small-btn">Save</button>
+          </div>
+
+          <div class="divider"></div>
+          <button type="button" id="copyInvite" class="secondary-btn">Copy room code &amp; passphrase</button>
+          <button type="button" id="wipeBtn" class="danger-btn">Forget room on this device</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <div id="toast" class="toast hidden"></div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>
