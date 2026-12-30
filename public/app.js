@@ -482,6 +482,7 @@
     if (el.optFriendCode) el.optFriendCode.textContent = label;
     if (el.copyFriendBtn) el.copyFriendBtn.disabled = !friendCode;
     if (el.optCopyFriendBtn) el.optCopyFriendBtn.disabled = !friendCode;
+    if (el.createFriendBtn) el.createFriendBtn.textContent = friendCode ? 'Enter my room' : 'Create friend code';
   }
   async function friendCodeToRoomPass(code) {
     if (!window.isSecureContext || !crypto.subtle) {
@@ -882,15 +883,30 @@
     toast('Room created — share the code and passphrase, then tap Open messages.');
   });
 
-  el.createFriendBtn.addEventListener('click', () => {
+  // Creating a friend code also puts THIS phone straight into the room
+  // (auto-accepted). The other phone only has to paste the code under
+  // "Add a friend" to land in the same shared room. One code total.
+  el.createFriendBtn.addEventListener('click', async () => {
     if (!friendCode) {
       friendCode = base32Encode(crypto.getRandomValues(new Uint8Array(20)));
       localStorage.setItem(FRIEND_CODE_KEY, friendCode);
     }
     showFriendCode();
-    if (el.friendInput) el.friendInput.value = formatFriendCode(friendCode);
+    const name = el.nameInput.value.trim() || localStorage.getItem(NAME_KEY) || 'Me';
+    el.nameInput.value = name;
     el.gateError.textContent = '';
-    toast('Tap Add friend below to enter your room — and send this code to your friend');
+    el.createFriendBtn.disabled = true;
+    try {
+      const pair = await friendCodeToRoomPass(friendCode);
+      await joinRoom(pair.room, pair.pass, name);
+      localStorage.setItem(NAME_KEY, name);
+      showFriendCode();
+      toast('You are in — copy your code from the ⋯ menu and send it to your friend');
+    } catch (err) {
+      el.gateError.textContent = err.message || 'Could not connect.';
+    } finally {
+      el.createFriendBtn.disabled = false;
+    }
   });
 
   el.copyFriendBtn.addEventListener('click', () => { copyFriendCode(); });

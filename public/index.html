@@ -120,24 +120,24 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
         </div>
         <h1>Chat with a friend</h1>
-        <p class="gate-sub">You only need one friend code. Create yours once and share it, or paste a code from your friend. No passphrase to remember.</p>
+        <p class="gate-sub">Only one friend code is needed. One phone creates it and is automatically in the chat — the other phone just pastes it below.</p>
+        <label class="field-label" for="nameInput">Your name</label>
+        <input id="nameInput" class="field" type="text" autocomplete="off" placeholder="What they see" maxlength="40">
         <label class="field-label">Your friend code</label>
         <div id="friendCodeText" class="friend-code">Not created yet</div>
         <div class="friend-actions">
           <button type="button" id="createFriendBtn" class="primary-btn friend-btn">Create friend code</button>
           <button type="button" id="copyFriendBtn" class="secondary-btn friend-btn" disabled>Copy</button>
         </div>
-        <label class="field-label" for="friendInput">Add a friend</label>
-        <input id="friendInput" class="field" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Paste their friend code">
-        <label class="field-label" for="nameInput">Your name</label>
-        <input id="nameInput" class="field" type="text" autocomplete="off" placeholder="What they see" maxlength="40">
         <div id="desktopServerWrap" class="hidden">
           <label class="field-label" for="desktopServerInput">Server address (Cloudflare URL)</label>
           <input id="desktopServerInput" class="field" type="url" autocomplete="off" spellcheck="false" placeholder="https://...workers.dev">
         </div>
+        <label class="field-label" for="friendInput">Add a friend</label>
+        <input id="friendInput" class="field" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Paste their friend code">
         <div id="gateError" class="gate-error"></div>
         <button type="button" id="addFriendBtn" class="primary-btn">Add friend</button>
-        <p class="hint friend-hint">Auto-accepted: as soon as you add their code you can chat. One active friend at a time — adding a new code switches to that friend.</p>
+        <p class="hint friend-hint">Auto-accepted: the phone that created the code is already in the room, so as soon as you add the code you can chat. One code = one shared room.</p>
         <details class="gate-advanced">
           <summary>Advanced: room code + passphrase</summary>
           <p class="hint">The old way, using your name above.</p>
