@@ -1557,6 +1557,18 @@
       if (chatOpen) toast('Shared video too large (max 15 MB).');
       return;
     }
+    // Android re-delivers the original share intent when the app/process is
+    // restored, which would resend the same file. Drop exact duplicates of
+    // a share we already handled in the last 10 minutes.
+    const shareFp = payload.kind === 'text'
+      ? 't|' + payload.text
+      : payload.kind + '|' + (payload.mime || '') + '|' + payload.base64.length + '|' + payload.base64.slice(0, 64) + '|' + payload.base64.slice(-64);
+    const shareNow = Date.now();
+    try {
+      const lastShare = readJson('weather_last_share_v1', null);
+      if (lastShare && lastShare.fp === shareFp && shareNow - lastShare.ts < 10 * 60 * 1000) return;
+      writeJson('weather_last_share_v1', { fp: shareFp, ts: shareNow });
+    } catch { /* dedupe unavailable */ }
     if ((payload.kind === 'video' || payload.kind === 'image') && payload.base64) {
       pendingShare = {
         type: 'media',
