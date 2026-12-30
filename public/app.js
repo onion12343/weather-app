@@ -347,18 +347,28 @@
     closePopovers();
     if (!isOpen) { pop.classList.remove('hidden'); setAria(btn, true); }
   }
-  // Popovers open on a short delay: rapid taps on these buttons are usually
-  // the secret unlock sequence, so toggling immediately made the menus flash
-  // on every tap. A single tap still opens the menu (~0.9s later); completing
-  // the unlock sequence cancels any pending popover.
-  let popTimer = null;
-  function scheduleToggle(pop, btn) {
-    clearTimeout(popTimer);
-    popTimer = setTimeout(() => { if (!chatOpen) togglePopover(pop, btn); }, 900);
+  el.cityBtn.addEventListener('click', () => togglePopover(el.searchPop, el.cityBtn));
+  // Settings/Profile menus open on LONG-PRESS only: quick taps on these
+  // buttons are the secret unlock sequence and must never flash menus.
+  function longPressToggle(btn, pop) {
+    let timer = null;
+    const clear = () => { clearTimeout(timer); timer = null; };
+    btn.addEventListener('pointerdown', () => {
+      clear();
+      timer = setTimeout(() => {
+        togglePopover(pop, btn);
+        // Swallow the click that follows finger-release, otherwise it bubbles
+        // to the weather screen and instantly closes the menu we just opened.
+        const suppress = (e) => { e.stopPropagation(); btn.removeEventListener('click', suppress, true); };
+        btn.addEventListener('click', suppress, true);
+        setTimeout(() => btn.removeEventListener('click', suppress, true), 1500);
+      }, 550);
+    });
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => btn.addEventListener(ev, clear));
+    btn.addEventListener('contextmenu', (e) => e.preventDefault());
   }
-  el.cityBtn.addEventListener('click', () => scheduleToggle(el.searchPop, el.cityBtn));
-  el.settingsBtn.addEventListener('click', () => scheduleToggle(el.settingsPop, el.settingsBtn));
-  el.profileBtn.addEventListener('click', () => scheduleToggle(el.profilePop, el.profileBtn));
+  longPressToggle(el.settingsBtn, el.settingsPop);
+  longPressToggle(el.profileBtn, el.profilePop);
   el.refreshBtn.addEventListener('click', () => { closePopovers(); toast('Updating weather…'); fetchWeather(); });
   el.wSyncBtn.addEventListener('click', () => toast('Sign-in is currently unavailable.'));
   el.citySearchInput.addEventListener('input', () => {
@@ -883,15 +893,20 @@
     toast('Room created — share the code and passphrase, then tap Open messages.');
   });
 
-  // Creating a friend code also puts THIS phone straight into the room
-  // (auto-accepted). The other phone only has to paste the code under
-  // "Add a friend" to land in the same shared room. One code total.
+  // "Create friend code" ONLY creates + shows the code (the button then
+  // relabels to "Enter my room"). It does not dump the creator into an
+  // empty chat. The other phone pastes the code under "Add a friend" and
+  // lands in the shared room (auto-accepted, no approval step); the
+  // creator taps "Enter my room" whenever ready and sees any backlog.
   el.createFriendBtn.addEventListener('click', async () => {
     if (!friendCode) {
       friendCode = base32Encode(crypto.getRandomValues(new Uint8Array(20)));
       localStorage.setItem(FRIEND_CODE_KEY, friendCode);
+      showFriendCode();
+      el.gateError.textContent = '';
+      toast('Code created — copy and send it to your friend');
+      return;
     }
-    showFriendCode();
     const name = el.nameInput.value.trim() || localStorage.getItem(NAME_KEY) || 'Me';
     el.nameInput.value = name;
     el.gateError.textContent = '';
@@ -901,7 +916,6 @@
       await joinRoom(pair.room, pair.pass, name);
       localStorage.setItem(NAME_KEY, name);
       showFriendCode();
-      toast('You are in — copy your code from the ⋯ menu and send it to your friend');
     } catch (err) {
       el.gateError.textContent = err.message || 'Could not connect.';
     } finally {
@@ -978,7 +992,6 @@
     idleTimer = setTimeout(() => { if (chatOpen) lockChat(); }, prefs.idleSec * 1000);
   }
   function unlockChat() {
-    clearTimeout(popTimer);
     chatOpen = true;
     closePopovers();
     closeOptions();
