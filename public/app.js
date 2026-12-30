@@ -75,6 +75,10 @@
     friendInput: $('friendInput'), addFriendBtn: $('addFriendBtn'),
     chatStatus: $('chatStatus'), messages: $('messages'), composer: $('composer'), msgInput: $('msgInput'),
     coverBtn: $('coverBtn'), chatMenuBtn: $('chatMenuBtn'), optionsSheet: $('optionsSheet'),
+    voiceCallBtn: $('voiceCallBtn'), videoCallBtn: $('videoCallBtn'), callOverlay: $('callOverlay'),
+    remoteVideo: $('remoteVideo'), localVideo: $('localVideo'), callPeer: $('callPeer'), callStatus: $('callStatus'),
+    callAcceptBtn: $('callAcceptBtn'), callDeclineBtn: $('callDeclineBtn'), callHangupBtn: $('callHangupBtn'),
+    callMuteBtn: $('callMuteBtn'), callCamBtn: $('callCamBtn'),
     closeOptions: $('closeOptions'), sheetRoom: $('sheetRoom'), optFriendCode: $('optFriendCode'), optCopyFriendBtn: $('optCopyFriendBtn'), renameInput: $('renameInput'),
     saveName: $('saveName'), patternSteps: $('patternSteps'), resetPattern: $('resetPattern'),
     setAutoCover: $('setAutoCover'), setIdle: $('setIdle'), copyInvite: $('copyInvite'), wipeBtn: $('wipeBtn'),
@@ -297,38 +301,74 @@
     ];
     return { title: 'Weather · ' + name, body: lines[Math.abs(seed || 1) % lines.length] };
   }
-  function showWeatherAlert(seed) {
+  function localNotificationPlugin() {
+    return (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.LocalNotifications) || null;
+  }
+  let notifyChannelPromise = null;
+  function ensureNotifyChannel(plugin) {
+    if (!plugin || typeof plugin.createChannel !== 'function') return Promise.resolve();
+    if (!notifyChannelPromise) {
+      notifyChannelPromise = plugin.createChannel({
+        id: 'weather-alerts', name: 'Weather alerts', description: 'Weather notifications',
+        importance: 4, visibility: 1, vibration: true, lights: false
+      }).catch(() => null);
+    }
+    return notifyChannelPromise;
+  }
+  async function showWeatherAlert(seed) {
     if (!prefs.weatherNotify || !prefs.alerts) return;
     const msg = weatherAlertText(seed);
     try {
-      const plugin = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.LocalNotifications;
+      const plugin = localNotificationPlugin();
       if (plugin && typeof plugin.schedule === 'function') {
-        plugin.schedule({ notifications: [{
+        if (typeof plugin.checkPermissions === 'function') {
+          const st = await plugin.checkPermissions();
+          if (st && st.display && st.display !== 'granted') return; // needs the Enable button (user gesture)
+        }
+        await ensureNotifyChannel(plugin);
+        await plugin.schedule({ notifications: [{
           id: 1000 + (Math.abs(seed || 1) % 90000),
-          title: msg.title, body: msg.body
-        }] }).catch(() => {});
+          title: msg.title, body: msg.body, channelId: 'weather-alerts',
+          schedule: { at: new Date(Date.now() + 500), allowWhileIdle: true }
+        }] });
         return;
       }
       if ('Notification' in window && Notification.permission === 'granted') {
         new Notification(msg.title, { body: msg.body, icon: 'icon-192.png', tag: 'weather-' + (seed || 0) });
       }
-    } catch { /* notifications optional */ }
+    } catch (e) { try { console.warn('Weather alert failed', e); } catch { /* ignore */ } }
   }
-  async function requestAlertPermission() {
+  async function requestAlertPermission(silent) {
     try {
-      const plugin = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.LocalNotifications;
-      if (plugin && typeof plugin.requestPermissions === 'function') {
-        await plugin.requestPermissions();
-        toast('Weather alerts enabled');
-        return;
+      const plugin = localNotificationPlugin();
+      if (plugin) {
+        if (typeof plugin.checkPermissions === 'function') {
+          const st = await plugin.checkPermissions();
+          if (st && st.display === 'granted') {
+            await ensureNotifyChannel(plugin);
+            if (!silent) toast('Weather alerts enabled');
+            return true;
+          }
+        }
+        if (typeof plugin.requestPermissions === 'function') {
+          const st2 = await plugin.requestPermissions();
+          const granted = !st2 || !st2.display || st2.display === 'granted';
+          if (granted) await ensureNotifyChannel(plugin);
+          if (!silent) toast(granted ? 'Weather alerts enabled' : 'Notifications blocked — enable them in Android Settings > Apps > Weather > Notifications');
+          return granted;
+        }
+        await ensureNotifyChannel(plugin);
+        if (!silent) toast('Weather alerts enabled');
+        return true;
       }
       if ('Notification' in window) {
         const p = await Notification.requestPermission();
-        toast(p === 'granted' ? 'Weather alerts enabled' : 'Notifications not allowed');
-      } else {
-        toast('Notifications not supported here');
+        if (!silent) toast(p === 'granted' ? 'Weather alerts enabled' : 'Notifications not allowed');
+        return p === 'granted';
       }
-    } catch { toast('Could not enable alerts'); }
+      if (!silent) toast('Notifications not supported here');
+      return false;
+    } catch { if (!silent) toast('Could not enable alerts'); return false; }
   }
 
   // ---------------------------------------------------------------------------
@@ -635,9 +675,9 @@
       img.src = url;
     });
   }
-  async function sendMessage(text, kind) {
+  async function sendMessage(text, kind, quiet) {
     if (!text || !cryptoKey || !session) return;
-    if (!navigator.onLine) { toast('No connection — reconnect to send.'); return; }
+    if (!navigator.onLine) { if (!quiet) toast('No connection — reconnect to send.'); return; }
     try {
       const payload = await encryptText(text, cryptoKey);
       const data = await api('/api/messages', {
@@ -647,9 +687,9 @@
       await ingest([data.message]);
     } catch (err) {
       if (err.status === 401) {
-        if (await tryRejoin()) { toast('Reconnected — tap send again.'); }
-        else toast('Not connected to the room.');
-      } else {
+        if (await tryRejoin()) { if (!quiet) toast('Reconnected — tap send again.'); }
+        else if (!quiet) toast('Not connected to the room.');
+      } else if (!quiet) {
         toast(err.message || 'Message not sent.');
       }
     }
@@ -728,13 +768,26 @@
       if (rendered.has(msg.id)) continue;
       try {
         const text = await decryptMessage(msg, cryptoKey);
-        rendered.set(msg.id, { msg, text });
         lastId = Math.max(lastId, msg.id);
+        if (isSignalText(text)) {
+          // Ephemeral call signaling: route it, never render or store it.
+          let sig = null;
+          try { sig = JSON.parse(text.slice(CALL_PREFIX.length)); } catch { /* ignore */ }
+          if (sig) {
+            if (msg.sender && session && msg.sender !== session.name) lastPeerName = msg.sender;
+            handleSignal(sig, msg);
+          }
+          continue;
+        }
+        rendered.set(msg.id, { msg, text });
         changed = true;
         if (saveLocally && session) {
           try { await vaultPut(session.room, msg); } catch { /* storage full */ }
         }
-        if (msg.deviceId !== deviceId && !chatOpen) showWeatherAlert(msg.id);
+        if (msg.deviceId !== deviceId) {
+          if (session && msg.sender !== session.name) lastPeerName = msg.sender;
+          if (!chatOpen) showWeatherAlert(msg.id);
+        }
       } catch { /* message from a different key/room */ }
     }
     if (changed && chatOpen) renderMessages();
@@ -951,6 +1004,227 @@
     }
   });
 
+  // ---------------------------------------------------------------------------
+  // Voice / video calls (WebRTC). Media is peer-to-peer (DTLS-SRTP encrypted);
+  // the relay only carries encrypted signaling (offer/answer/ICE/bye) inside
+  // ordinary room messages marked with CALL_PREFIX, so no server change is
+  // needed and signal content never touches the server in plaintext.
+  // ---------------------------------------------------------------------------
+  const CALL_PREFIX = String.fromCharCode(1) + 'CALL:';
+  let pc = null, localStream = null, remoteStream = null;
+  let callState = 'idle', activeCallId = null, callMode = 'audio';
+  let pendingOffer = null, remoteIceQueue = [], ringTimer = null, lastPeerName = '';
+  function isSignalText(text) { return typeof text === 'string' && text.indexOf(CALL_PREFIX) === 0; }
+  async function sendSignal(obj) {
+    if (!cryptoKey || !session) return;
+    try { await sendMessage(CALL_PREFIX + JSON.stringify(obj), 'signal', true); } catch { /* transport retries via polling */ }
+  }
+  function peerLabel() { return lastPeerName || 'your friend'; }
+  function setCallStatus(t) { if (el.callStatus) el.callStatus.textContent = t; }
+  function setCallPeer(t) { if (el.callPeer) el.callPeer.textContent = t; }
+  function updateCallButtons() {
+    const incoming = callState === 'incoming';
+    const inCall = callState === 'calling' || callState === 'connected';
+    if (el.callAcceptBtn) el.callAcceptBtn.classList.toggle('hidden', !incoming);
+    if (el.callDeclineBtn) el.callDeclineBtn.classList.toggle('hidden', !incoming);
+    if (el.callHangupBtn) el.callHangupBtn.classList.toggle('hidden', !inCall);
+    if (el.callMuteBtn) el.callMuteBtn.classList.toggle('hidden', !inCall);
+    if (el.callCamBtn) el.callCamBtn.classList.toggle('hidden', !(inCall && callMode === 'video'));
+  }
+  function showCallUI() {
+    if (!el.callOverlay) return;
+    el.callOverlay.classList.toggle('video', callMode === 'video');
+    el.callOverlay.classList.toggle('audio-only', callMode !== 'video');
+    el.callOverlay.classList.remove('hidden');
+    updateCallButtons();
+  }
+  function hideCallUI() { if (el.callOverlay) el.callOverlay.classList.add('hidden'); }
+  function attachLocal() {
+    if (el.localVideo && localStream) {
+      el.localVideo.srcObject = localStream;
+      const pr = el.localVideo.play(); if (pr && pr.catch) pr.catch(() => {});
+    }
+  }
+  function attachRemote() {
+    if (el.remoteVideo && remoteStream) {
+      el.remoteVideo.srcObject = remoteStream;
+      const pr = el.remoteVideo.play(); if (pr && pr.catch) pr.catch(() => {});
+    }
+  }
+  async function getCallMedia(mode) {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('Calls are not supported on this device.');
+    return navigator.mediaDevices.getUserMedia({
+      audio: true,
+      video: mode === 'video' ? { facingMode: 'user' } : false
+    });
+  }
+  function makePeerConnection(callId) {
+    const conn = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+    conn.onicecandidate = (e) => { if (e.candidate) sendSignal({ t: 'ice', callId, candidate: e.candidate.toJSON() }); };
+    conn.ontrack = (e) => {
+      if (e.streams && e.streams[0]) remoteStream = e.streams[0];
+      if (!remoteStream) remoteStream = new MediaStream();
+      if (e.track && remoteStream.getTracks().indexOf(e.track) < 0) remoteStream.addTrack(e.track);
+      attachRemote();
+    };
+    conn.onconnectionstatechange = () => {
+      if (!pc || conn !== pc) return;
+      if (conn.connectionState === 'connected') {
+        callState = 'connected';
+        clearTimeout(ringTimer);
+        setCallStatus('Connected');
+        updateCallButtons();
+      } else if (conn.connectionState === 'failed' || conn.connectionState === 'closed') {
+        if (callState === 'calling' || callState === 'connected') { toast('Call ended'); cleanupCall(); }
+      }
+    };
+    return conn;
+  }
+  async function flushIceQueue() {
+    if (!pc) return;
+    const q = remoteIceQueue; remoteIceQueue = [];
+    for (const c of q) { try { await pc.addIceCandidate(c); } catch { /* ignore */ } }
+  }
+  function cleanupCall() {
+    clearTimeout(ringTimer); ringTimer = null;
+    if (localStream) { localStream.getTracks().forEach((t) => { try { t.stop(); } catch { /* ignore */ } }); localStream = null; }
+    if (pc) { try { pc.close(); } catch { /* ignore */ } pc = null; }
+    remoteStream = null;
+    if (el.remoteVideo) el.remoteVideo.srcObject = null;
+    if (el.localVideo) el.localVideo.srcObject = null;
+    pendingOffer = null; activeCallId = null; callState = 'idle'; remoteIceQueue = [];
+    if (el.callMuteBtn) el.callMuteBtn.classList.remove('off');
+    if (el.callCamBtn) el.callCamBtn.classList.remove('off');
+    hideCallUI();
+    updateCallButtons();
+  }
+  async function endCall(sendBye) {
+    const id = activeCallId;
+    if (sendBye && id) await sendSignal({ t: 'bye', callId: id });
+    cleanupCall();
+  }
+  async function declineCall() {
+    const id = pendingOffer ? pendingOffer.callId : activeCallId;
+    if (id) await sendSignal({ t: 'bye', callId: id, reason: 'declined' });
+    cleanupCall();
+  }
+  async function startCall(mode) {
+    if (!session || !cryptoKey) { toast('Open the chat first'); return; }
+    if (callState !== 'idle') { toast(callState === 'incoming' ? 'Accept or decline the incoming call first' : 'A call is already in progress'); return; }
+    callMode = mode;
+    activeCallId = Array.from(crypto.getRandomValues(new Uint8Array(12))).map((b) => b.toString(16).padStart(2, '0')).join('');
+    pendingOffer = null; remoteIceQueue = []; remoteStream = null;
+    setCallPeer(peerLabel());
+    setCallStatus('Getting permission…');
+    showCallUI();
+    try { localStream = await getCallMedia(mode); }
+    catch (err) { cleanupCall(); toast('Microphone/camera permission denied'); return; }
+    attachLocal();
+    pc = makePeerConnection(activeCallId);
+    localStream.getTracks().forEach((t) => pc.addTrack(t, localStream));
+    try {
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      await sendSignal({ t: 'offer', callId: activeCallId, mode, fromName: session.name, sdp: offer.sdp });
+      callState = 'calling';
+      setCallStatus('Calling…');
+      updateCallButtons();
+      clearTimeout(ringTimer);
+      ringTimer = setTimeout(() => { if (callState === 'calling') { toast('No answer'); endCall(true); } }, 45000);
+    } catch (err) { cleanupCall(); toast('Could not start call'); }
+  }
+  async function acceptCall() {
+    const offer = pendingOffer;
+    if (!offer || callState !== 'incoming') return;
+    callMode = offer.mode || 'audio';
+    activeCallId = offer.callId;
+    setCallPeer(offer.fromName || peerLabel());
+    setCallStatus('Getting permission…');
+    showCallUI();
+    try { localStream = await getCallMedia(callMode); }
+    catch (err) { await declineCall(); toast('Microphone/camera permission denied'); return; }
+    attachLocal();
+    pc = makePeerConnection(activeCallId);
+    localStream.getTracks().forEach((t) => pc.addTrack(t, localStream));
+    try {
+      await pc.setRemoteDescription({ type: 'offer', sdp: offer.sdp });
+      await flushIceQueue();
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+      await sendSignal({ t: 'answer', callId: activeCallId, sdp: answer.sdp });
+      pendingOffer = null;
+      callState = 'connected';
+      clearTimeout(ringTimer);
+      setCallStatus('Connected');
+      updateCallButtons();
+    } catch (err) { toast('Could not answer call'); cleanupCall(); }
+  }
+  async function handleSignal(obj, msg) {
+    if (!obj || !msg || msg.deviceId === deviceId) return;
+    if (obj.fromName) lastPeerName = obj.fromName;
+    else if (msg.sender && session && msg.sender !== session.name) lastPeerName = msg.sender;
+    if (obj.t === 'offer') {
+      if (callState !== 'idle' || pendingOffer) { sendSignal({ t: 'busy', callId: obj.callId }); return; }
+      if (Date.now() - (msg.ts || 0) > 120000) return; // stale offer from history sync
+      pendingOffer = { callId: obj.callId, mode: obj.mode === 'video' ? 'video' : 'audio', sdp: obj.sdp, fromName: obj.fromName || msg.sender || 'Your friend' };
+      activeCallId = obj.callId; callMode = pendingOffer.mode; callState = 'incoming';
+      setCallPeer(pendingOffer.fromName);
+      setCallStatus(callMode === 'video' ? 'Incoming video call…' : 'Incoming voice call…');
+      showCallUI();
+      if (!chatOpen) showWeatherAlert(msg.id); // disguised notification while locked
+      clearTimeout(ringTimer);
+      ringTimer = setTimeout(() => {
+        if (callState === 'incoming' && pendingOffer && pendingOffer.callId === obj.callId) cleanupCall();
+      }, 60000);
+    } else if (obj.t === 'answer') {
+      if (pc && callState === 'calling' && obj.callId === activeCallId) {
+        try {
+          await pc.setRemoteDescription({ type: 'answer', sdp: obj.sdp });
+          await flushIceQueue();
+          callState = 'connected';
+          clearTimeout(ringTimer);
+          setCallStatus('Connected');
+          updateCallButtons();
+        } catch { /* ignore */ }
+      }
+    } else if (obj.t === 'ice') {
+      if (!obj.candidate) return;
+      if (pc && obj.callId === activeCallId && pc.remoteDescription) {
+        try { await pc.addIceCandidate(obj.candidate); } catch { /* ignore */ }
+      } else if (obj.callId === activeCallId || (pendingOffer && obj.callId === pendingOffer.callId)) {
+        remoteIceQueue.push(obj.candidate);
+      }
+    } else if (obj.t === 'busy') {
+      if (obj.callId === activeCallId && callState === 'calling') { toast('Your friend is busy'); cleanupCall(); }
+    } else if (obj.t === 'bye') {
+      if (obj.callId === activeCallId || (pendingOffer && obj.callId === pendingOffer.callId)) {
+        const wasIncoming = callState === 'incoming';
+        cleanupCall();
+        if (!wasIncoming) toast('Call ended');
+      }
+    }
+  }
+  if (el.voiceCallBtn) el.voiceCallBtn.addEventListener('click', () => startCall('audio'));
+  if (el.videoCallBtn) el.videoCallBtn.addEventListener('click', () => startCall('video'));
+  if (el.callAcceptBtn) el.callAcceptBtn.addEventListener('click', acceptCall);
+  if (el.callDeclineBtn) el.callDeclineBtn.addEventListener('click', declineCall);
+  if (el.callHangupBtn) el.callHangupBtn.addEventListener('click', () => endCall(true));
+  if (el.callMuteBtn) el.callMuteBtn.addEventListener('click', () => {
+    if (!localStream) return;
+    const tr = localStream.getAudioTracks()[0];
+    if (!tr) return;
+    tr.enabled = !tr.enabled;
+    el.callMuteBtn.classList.toggle('off', !tr.enabled);
+    el.callMuteBtn.setAttribute('aria-label', tr.enabled ? 'Mute' : 'Unmute');
+  });
+  if (el.callCamBtn) el.callCamBtn.addEventListener('click', () => {
+    if (!localStream) return;
+    const tracks = localStream.getVideoTracks();
+    if (!tracks.length) return;
+    tracks.forEach((tr) => { tr.enabled = !tr.enabled; });
+    el.callCamBtn.classList.toggle('off', !tracks[0].enabled);
+  });
+
   el.composer.addEventListener('submit', async (e) => {
     e.preventDefault();
     const text = el.msgInput.value.trim();
@@ -1039,6 +1313,7 @@
       setStatus('Not connected');
       stopStream();
     }
+    if (pendingOffer && callState === 'incoming') showCallUI();
     resetIdleTimer();
   }
   function lockChat() {
@@ -1116,9 +1391,9 @@
   });
   el.setAutoCover.addEventListener('change', () => { prefs.autoCover = el.setAutoCover.checked; savePrefs(); });
   el.setIdle.addEventListener('change', () => { prefs.idleSec = Number(el.setIdle.value); savePrefs(); resetIdleTimer(); });
-  el.enableAlerts.addEventListener('click', requestAlertPermission);
+  el.enableAlerts.addEventListener('click', () => requestAlertPermission(false));
   el.setWeatherNotify.addEventListener('change', () => { prefs.weatherNotify = el.setWeatherNotify.checked; savePrefs(); });
-  el.testAlert.addEventListener('click', () => { showWeatherAlert(Date.now() % 997); toast('Test weather alert sent'); });
+  el.testAlert.addEventListener('click', async () => { const okPerm = await requestAlertPermission(true); if (okPerm) { showWeatherAlert(Date.now() % 997); toast('Test weather alert sent'); } });
   el.setKeepDays.addEventListener('change', () => { prefs.keepDays = Number(el.setKeepDays.value); savePrefs(); });
   el.pruneBtn.addEventListener('click', async () => {
     if (!session) return;

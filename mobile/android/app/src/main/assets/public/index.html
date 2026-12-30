@@ -95,7 +95,7 @@
         <div class="w-tile"><div class="tile-label">Pressure</div><div id="tPressure" class="tile-val">1009</div><div id="tPresSub" class="tile-sub">hPa</div></div>
       </div>
 
-      <div class="w-foot">Weather data by Open-Meteo · Updated automatically</div>
+      <div class="w-foot">Weather data by Open-Meteo · Updated automatically · Hold the top-right buttons for options</div>
     </div>
   </section>
 
@@ -109,6 +109,8 @@
         <div class="chat-title">Messages</div>
         <div id="chatStatus" class="chat-status">Not connected</div>
       </div>
+      <button type="button" id="voiceCallBtn" class="chat-icon-btn" aria-label="Voice call"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></svg></button>
+      <button type="button" id="videoCallBtn" class="chat-icon-btn" aria-label="Video call"><svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg></button>
       <button type="button" id="chatMenuBtn" class="chat-icon-btn" aria-label="Options">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>
       </button>
@@ -120,24 +122,24 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
         </div>
         <h1>Chat with a friend</h1>
-        <p class="gate-sub">You only need one friend code. Create yours once and share it, or paste a code from your friend. No passphrase to remember.</p>
+        <p class="gate-sub">Only one friend code is needed. One phone creates it and is automatically in the chat — the other phone just pastes it below.</p>
+        <label class="field-label" for="nameInput">Your name</label>
+        <input id="nameInput" class="field" type="text" autocomplete="off" placeholder="What they see" maxlength="40">
         <label class="field-label">Your friend code</label>
         <div id="friendCodeText" class="friend-code">Not created yet</div>
         <div class="friend-actions">
           <button type="button" id="createFriendBtn" class="primary-btn friend-btn">Create friend code</button>
           <button type="button" id="copyFriendBtn" class="secondary-btn friend-btn" disabled>Copy</button>
         </div>
-        <label class="field-label" for="friendInput">Add a friend</label>
-        <input id="friendInput" class="field" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Paste their friend code">
-        <label class="field-label" for="nameInput">Your name</label>
-        <input id="nameInput" class="field" type="text" autocomplete="off" placeholder="What they see" maxlength="40">
         <div id="desktopServerWrap" class="hidden">
           <label class="field-label" for="desktopServerInput">Server address (Cloudflare URL)</label>
           <input id="desktopServerInput" class="field" type="url" autocomplete="off" spellcheck="false" placeholder="https://...workers.dev">
         </div>
+        <label class="field-label" for="friendInput">Add a friend</label>
+        <input id="friendInput" class="field" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Paste their friend code">
         <div id="gateError" class="gate-error"></div>
         <button type="button" id="addFriendBtn" class="primary-btn">Add friend</button>
-        <p class="hint friend-hint">Auto-accepted: as soon as you add their code you can chat. One active friend at a time — adding a new code switches to that friend.</p>
+        <p class="hint friend-hint">Auto-accepted: the phone that created the code is already in the room, so as soon as you add the code you can chat. One code = one shared room.</p>
         <details class="gate-advanced">
           <summary>Advanced: room code + passphrase</summary>
           <p class="hint">The old way, using your name above.</p>
@@ -163,6 +165,22 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12l16-8-6 16-2.5-6.5L4 12z"/></svg>
         </button>
       </form>
+    </div>
+
+    <div id="callOverlay" class="call-overlay hidden">
+      <video id="remoteVideo" class="call-remote" autoplay playsinline></video>
+      <video id="localVideo" class="call-local" autoplay playsinline muted></video>
+      <div class="call-center">
+        <div id="callPeer" class="call-peer">Calling…</div>
+        <div id="callStatus" class="call-status">Connecting…</div>
+      </div>
+      <div class="call-controls">
+        <button type="button" id="callAcceptBtn" class="call-btn accept" aria-label="Accept call"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></svg></button>
+        <button type="button" id="callDeclineBtn" class="call-btn decline" aria-label="Decline call"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+        <button type="button" id="callHangupBtn" class="call-btn hangup hidden" aria-label="Hang up"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></svg></button>
+        <button type="button" id="callMuteBtn" class="call-btn hidden" aria-label="Mute"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/></svg></button>
+        <button type="button" id="callCamBtn" class="call-btn hidden" aria-label="Camera on/off"><svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg></button>
+      </div>
     </div>
 
     <div id="lightbox" class="lightbox hidden">
