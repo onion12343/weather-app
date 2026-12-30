@@ -1,0 +1,21 @@
+name = "weather-relay"
+main = "index.js"
+compatibility_date = "2026-12-30"
+
+# Static Weather app files, served from ../public
+[assets]
+directory = "../public"
+binding = "ASSETS"
+
+# One Durable Object per room (SQLite-backed, available on Workers Free)
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "Room"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Room"]
+
+[vars]
+# Optional: auto-delete encrypted messages from the cloud after N days (0 = keep all)
+MAX_AGE_DAYS = "30"

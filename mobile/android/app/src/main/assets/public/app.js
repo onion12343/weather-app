@@ -1,0 +1,1042 @@
+'use strict';
+
+(() => {
+  // ---------------------------------------------------------------------------
+  // Storage & preferences
+  // ---------------------------------------------------------------------------
+  const PREFS_KEY = 'weather_prefs_v3';
+  const CITY_KEY = 'weather_city_v1';
+  const CACHE_KEY = 'weather_cache_v1';
+  const SESSION_KEY = 'weather_session_v3';
+  const DEVICE_KEY = 'weather_device_v3';
+  const SERVER_KEY = 'weather_server_v3';
+  let apiBase = localStorage.getItem(SERVER_KEY) || 'https://weather-relay.kurtdanielrobinion.workers.dev';
+  const NATIVE_APP = !!(window.weatherDesktop ||
+    (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()));
+
+  let deviceId = localStorage.getItem(DEVICE_KEY);
+  if (!deviceId) {
+    deviceId = Array.from(crypto.getRandomValues(new Uint8Array(12)))
+      .map((b) => b.toString(16).padStart(2, '0')).join('');
+    localStorage.setItem(DEVICE_KEY, deviceId);
+  }
+
+  const DEFAULT_PATTERN = ['settings', 'settings', 'settings', 'profile'];
+  const DEFAULT_PREFS = {
+    unit: 'C',
+    wind: 'kmh',
+    alerts: true,
+    dark: false,
+    pattern: DEFAULT_PATTERN.slice(),
+    autoCover: true,
+    idleSec: 90,
+    keepDays: 90,
+    weatherNotify: true
+  };
+
+  function readJson(key, fallback) {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : fallback;
+    } catch { return fallback; }
+  }
+  function writeJson(key, val) {
+    try { localStorage.setItem(key, JSON.stringify(val)); } catch { /* ignore */ }
+  }
+
+  let prefs = Object.assign({}, DEFAULT_PREFS, readJson(PREFS_KEY, {}));
+  if (!Array.isArray(prefs.pattern) || !prefs.pattern.length) prefs.pattern = DEFAULT_PATTERN.slice();
+  let session = readJson(SESSION_KEY, null);
+  let city = readJson(CITY_KEY, {
+    name: 'Marilao', admin1: 'Central Luzon', country: 'Philippines',
+    latitude: 14.7697, longitude: 120.9519
+  });
+  let weatherCache = readJson(CACHE_KEY, null);
+
+  const $ = (id) => document.getElementById(id);
+  const el = {
+    weather: $('weather'), chat: $('chat'), gate: $('gate'), room: $('room'),
+    cityName: $('cityName'), cityBtn: $('cityBtn'), refreshBtn: $('refreshBtn'),
+    settingsBtn: $('settingsBtn'), profileBtn: $('profileBtn'),
+    searchPop: $('searchPop'), settingsPop: $('settingsPop'), profilePop: $('profilePop'),
+    citySearchInput: $('citySearchInput'), searchResults: $('searchResults'),
+    wUnit: $('wUnit'), wWind: $('wWind'), wAlerts: $('wAlerts'), wDark: $('wDark'), wSyncBtn: $('wSyncBtn'),
+    wIcon: $('wIcon'), wTemp: $('wTemp'), wCond: $('wCond'), wMeta: $('wMeta'), wUpdated: $('wUpdated'),
+    hourly: $('hourly'), daily: $('daily'),
+    tRain: $('tRain'), tRainSub: $('tRainSub'), tHum: $('tHum'), tHumSub: $('tHumSub'),
+    tWind: $('tWind'), tWindSub: $('tWindSub'), tUv: $('tUv'), tUvSub: $('tUvSub'),
+    tSunrise: $('tSunrise'), tSunset: $('tSunset'), tPressure: $('tPressure'),
+    roomInput: $('roomInput'), passInput: $('passInput'), nameInput: $('nameInput'),
+    gateError: $('gateError'), joinBtn: $('joinBtn'), createBtn: $('createBtn'),
+    chatStatus: $('chatStatus'), messages: $('messages'), composer: $('composer'), msgInput: $('msgInput'),
+    coverBtn: $('coverBtn'), chatMenuBtn: $('chatMenuBtn'), optionsSheet: $('optionsSheet'),
+    closeOptions: $('closeOptions'), sheetRoom: $('sheetRoom'), renameInput: $('renameInput'),
+    saveName: $('saveName'), patternSteps: $('patternSteps'), resetPattern: $('resetPattern'),
+    setAutoCover: $('setAutoCover'), setIdle: $('setIdle'), copyInvite: $('copyInvite'), wipeBtn: $('wipeBtn'),
+    attachBtn: $('attachBtn'), imageInput: $('imageInput'), lightbox: $('lightbox'), lightboxImg: $('lightboxImg'),
+    closeLightbox: $('closeLightbox'), storageInfo: $('storageInfo'), setKeepDays: $('setKeepDays'),
+    pruneBtn: $('pruneBtn'), serverUrlInput: $('serverUrlInput'), saveServerUrl: $('saveServerUrl'),
+    desktopServerWrap: $('desktopServerWrap'), desktopServerInput: $('desktopServerInput'),
+    enableAlerts: $('enableAlerts'), setWeatherNotify: $('setWeatherNotify'), testAlert: $('testAlert'),
+    toast: $('toast')
+  };
+
+  function savePrefs() { writeJson(PREFS_KEY, prefs); }
+  function saveSession() { writeJson(SESSION_KEY, session); }
+  let toastTimer = null;
+  function toast(text) {
+    el.toast.textContent = text;
+    el.toast.classList.remove('hidden');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.toast.classList.add('hidden'), 2600);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Live weather (Open-Meteo, no API key)
+  // ---------------------------------------------------------------------------
+  const WMO = {
+    0: ['Clear sky', 'sun'], 1: ['Mainly clear', 'sun'], 2: ['Partly cloudy', 'partly'],
+    3: ['Overcast', 'cloud'], 45: ['Fog', 'fog'], 48: ['Rime fog', 'fog'],
+    51: ['Light drizzle', 'rain'], 53: ['Drizzle', 'rain'], 55: ['Heavy drizzle', 'rain'],
+    56: ['Freezing drizzle', 'rain'], 57: ['Freezing drizzle', 'rain'],
+    61: ['Light rain', 'rain'], 63: ['Rain', 'rain'], 65: ['Heavy rain', 'rain'],
+    66: ['Freezing rain', 'rain'], 67: ['Freezing rain', 'rain'],
+    71: ['Light snow', 'snow'], 73: ['Snow', 'snow'], 75: ['Heavy snow', 'snow'], 77: ['Snow grains', 'snow'],
+    80: ['Rain showers', 'rain'], 81: ['Rain showers', 'rain'], 82: ['Violent showers', 'rain'],
+    85: ['Snow showers', 'snow'], 86: ['Snow showers', 'snow'],
+    95: ['Thunderstorm', 'storm'], 96: ['Thunderstorm', 'storm'], 99: ['Thunderstorm', 'storm']
+  };
+  function codeInfo(code) { return WMO[code] || ['Partly cloudy', 'partly']; }
+
+  function iconSvg(kind) {
+    const sun = '<circle cx="16" cy="16" r="6" fill="#ffd15c"/>';
+    const rays = '<g stroke="#ffd15c" stroke-width="2" stroke-linecap="round"><path d="M16 4v3M16 25v3M4 16h3M25 16h3M7.5 7.5l2 2M22.5 22.5l2 2M24.5 7.5l-2 2M9.5 22.5l-2 2"/></g>';
+    const cloud = '<path d="M9 25h14a5 5 0 0 0 .4-9.98A7 7 0 0 0 10 13.2 5.9 5.9 0 0 0 9 25z" fill="#fff"/>';
+    const rain = '<g stroke="#7cc4ff" stroke-width="2" stroke-linecap="round"><path d="M11 27l-1 3M16 27l-1 3M21 27l-1 3"/></g>';
+    const snow = '<g fill="#fff"><circle cx="11" cy="29" r="1.5"/><circle cx="16" cy="29" r="1.5"/><circle cx="21" cy="29" r="1.5"/></g>';
+    const bolt = '<path d="M17 24l-4 5h3l-1 4 5-6h-3l1-3z" fill="#ffd15c"/>';
+    if (kind === 'sun') return '<svg viewBox="0 0 32 32">' + rays + sun + '</svg>';
+    if (kind === 'partly') return '<svg viewBox="0 0 32 32">' + rays + '<circle cx="12" cy="12" r="5" fill="#ffd15c"/>' + cloud + '</svg>';
+    if (kind === 'rain') return '<svg viewBox="0 0 32 32">' + cloud + rain + '</svg>';
+    if (kind === 'storm') return '<svg viewBox="0 0 32 32">' + cloud + bolt + rain + '</svg>';
+    if (kind === 'snow') return '<svg viewBox="0 0 32 32">' + cloud + snow + '</svg>';
+    if (kind === 'fog') return '<svg viewBox="0 0 32 32">' + cloud + '<g stroke="#cfe0f0" stroke-width="2" stroke-linecap="round"><path d="M8 28h16M10 31h12"/></g></svg>';
+    return '<svg viewBox="0 0 32 32">' + cloud + '</svg>';
+  }
+  function toTemp(c) {
+    if (c === null || c === undefined || isNaN(c)) return '--°';
+    return Math.round(prefs.unit === 'F' ? c * 9 / 5 + 32 : c) + '°';
+  }
+  function toWind(kmh) {
+    if (kmh === null || kmh === undefined || isNaN(kmh)) return '--';
+    const v = prefs.wind === 'mph' ? Math.round(kmh * 0.621371) : Math.round(kmh);
+    return v + ' ' + (prefs.wind === 'mph' ? 'mph' : 'km/h');
+  }
+  function timeStr(iso) {
+    if (!iso) return '--:--';
+    const d = new Date(iso.length === 16 ? iso + ':00' : iso);
+    if (isNaN(d.getTime())) return '--:--';
+    return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  }
+  function dayStr(iso, i) {
+    if (i === 0) return 'Today';
+    const d = new Date(iso + 'T12:00:00');
+    return isNaN(d.getTime()) ? 'Day ' + i : d.toLocaleDateString([], { weekday: 'short' });
+  }
+
+  function renderWeather() {
+    const c = weatherCache && weatherCache.data;
+    el.cityName.textContent = city.name || 'My location';
+    el.wUnit.value = prefs.unit; el.wWind.value = prefs.wind;
+    el.wAlerts.checked = !!prefs.alerts; el.wDark.checked = !!prefs.dark;
+    document.documentElement.setAttribute('data-theme', prefs.dark ? 'dark' : 'light');
+    if (!c || !c.current) return;
+    const cur = c.current;
+    const info = codeInfo(cur.weather_code);
+    el.wIcon.innerHTML = iconSvg(info[1]);
+    el.wTemp.textContent = toTemp(cur.temperature_2m);
+    el.wCond.textContent = info[0];
+    const d0 = c.daily || {};
+    el.wMeta.textContent = 'Feels like ' + toTemp(cur.apparent_temperature) +
+      ' · H: ' + toTemp((d0.temperature_2m_max || [])[0]) +
+      ' L: ' + toTemp((d0.temperature_2m_min || [])[0]);
+    const age = weatherCache ? Math.round((Date.now() - weatherCache.ts) / 60000) : -1;
+    el.wUpdated.textContent = !navigator.onLine
+      ? 'Offline · last updated ' + (age >= 0 ? age + ' min ago' : 'earlier')
+      : (age >= 0 && age < 2 ? 'Updated just now' : 'Updated ' + (age >= 0 ? age + ' min ago' : 'recently'));
+
+    el.hourly.innerHTML = '';
+    const h = c.hourly || {};
+    const start = Math.max(0, (h.time || []).findIndex((t) => t >= (cur.time || '')));
+    for (let i = start; i < Math.min(start + 12, (h.time || []).length); i++) {
+      const item = document.createElement('div');
+      item.className = 'hour-item';
+      const prob = (h.precipitation_probability || [])[i] || 0;
+      item.innerHTML = '<div class="h-time">' + (i === start ? 'Now' : timeStr(h.time[i])) + '</div>' +
+        iconSvg(codeInfo((h.weather_code || [])[i])[1]) +
+        '<div>' + toTemp((h.temperature_2m || [])[i]) + '</div>' +
+        (prob >= 10 ? '<div class="h-rain">' + prob + '%</div>' : '<div class="h-rain">&nbsp;</div>');
+      el.hourly.appendChild(item);
+    }
+    el.daily.innerHTML = '';
+    for (let i = 0; i < Math.min(7, (d0.time || []).length); i++) {
+      const row = document.createElement('div');
+      row.className = 'daily-item';
+      const rain = (d0.precipitation_probability_max || [])[i] || 0;
+      row.innerHTML = '<div>' + dayStr(d0.time[i], i) + '</div>' +
+        iconSvg(codeInfo((d0.weather_code || [])[i])[1]) +
+        '<div class="d-rain">' + (rain >= 10 ? rain + '%' : '') + '</div>' +
+        '<div class="d-lo">' + toTemp((d0.temperature_2m_min || [])[i]) + '</div>' +
+        '<div class="d-hi">' + toTemp((d0.temperature_2m_max || [])[i]) + '</div>';
+      el.daily.appendChild(row);
+    }
+    el.tRain.textContent = ((d0.precipitation_probability_max || [])[0] || 0) + '%';
+    el.tRainSub.textContent = 'Today';
+    el.tHum.textContent = (cur.relative_humidity_2m != null ? cur.relative_humidity_2m : '--') + '%';
+    el.tHumSub.textContent = 'Now';
+    el.tWind.textContent = toWind(cur.wind_speed_10m);
+    el.tWindSub.textContent = 'Current wind';
+    const uv = (d0.uv_index_max || [])[0];
+    el.tUv.textContent = uv != null ? String(Math.round(uv)) : '--';
+    el.tUvSub.textContent = uv == null ? 'Today' : (uv >= 8 ? 'Very high' : uv >= 6 ? 'High' : uv >= 3 ? 'Moderate' : 'Low');
+    el.tSunrise.textContent = timeStr((d0.sunrise || [])[0]);
+    el.tSunset.textContent = timeStr((d0.sunset || [])[0]);
+    el.tPressure.textContent = cur.surface_pressure != null ? String(Math.round(cur.surface_pressure)) : '1010';
+  }
+
+  function fallbackWeather() {
+    weatherCache = { ts: Date.now(), city, data: {
+      current: { time: new Date().toISOString().slice(0,16), temperature_2m: 29, apparent_temperature: 33,
+        relative_humidity_2m: 74, weather_code: 2, wind_speed_10m: 11, surface_pressure: 1009 },
+      hourly: { time: [], temperature_2m: [], precipitation_probability: [], weather_code: [] },
+      daily: { time: [], temperature_2m_max: [], temperature_2m_min: [], precipitation_probability_max: [], weather_code: [], uv_index_max: [], sunrise: [], sunset: [] }
+    }};
+  }
+  async function fetchWeather() {
+    if (!navigator.onLine) { renderWeather(); return; }
+    const url = 'https://api.open-meteo.com/v1/forecast?latitude=' + encodeURIComponent(city.latitude) +
+      '&longitude=' + encodeURIComponent(city.longitude) +
+      '&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,surface_pressure,time' +
+      '&hourly=temperature_2m,precipitation_probability,weather_code,time' +
+      '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,uv_index_max,sunrise,sunset,time' +
+      '&timezone=auto&forecast_days=7';
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 9000);
+      const res = await fetch(url, { signal: ctrl.signal });
+      clearTimeout(timer);
+      if (!res.ok) throw new Error('weather status ' + res.status);
+      const data = await res.json();
+      if (!data || !data.current) throw new Error('bad weather data');
+      weatherCache = { data, city, ts: Date.now() };
+      writeJson(CACHE_KEY, weatherCache);
+      renderWeather();
+    } catch {
+      if (!weatherCache) fallbackWeather();
+      renderWeather();
+    }
+  }
+
+  let searchTimer = null;
+  async function searchCities(q) {
+    if (!q || q.length < 2) { el.searchResults.innerHTML = '<p class="empty-hint">Type at least 2 letters</p>'; return; }
+    try {
+      const url = 'https://geocoding-api.open-meteo.com/v1/search?name=' + encodeURIComponent(q) + '&count=6&language=en&format=json';
+      const res = await fetch(url);
+      const data = await res.json();
+      const list = data.results || [];
+      el.searchResults.innerHTML = '';
+      if (!list.length) { el.searchResults.innerHTML = '<p class="empty-hint">No cities found</p>'; return; }
+      list.forEach((r) => {
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'search-item';
+        b.innerHTML = '<div>' + r.name + '</div><small>' + [r.admin1, r.country].filter(Boolean).join(', ') + '</small>';
+        b.addEventListener('click', () => {
+          city = { name: r.name, admin1: r.admin1, country: r.country, latitude: r.latitude, longitude: r.longitude };
+          writeJson(CITY_KEY, city);
+          closePopovers();
+          fetchWeather();
+        });
+        el.searchResults.appendChild(b);
+      });
+    } catch {
+      el.searchResults.innerHTML = '<p class="empty-hint">Search unavailable offline</p>';
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Weather-disguised notifications
+  // ---------------------------------------------------------------------------
+  function weatherAlertText(seed) {
+    const c = (weatherCache && weatherCache.data) || { current: {}, daily: {} };
+    const cur = c.current || {};
+    const d0 = c.daily || {};
+    const name = (city && city.name) || 'your area';
+    const cond = codeInfo(cur.weather_code)[0].toLowerCase();
+    const t = toTemp(cur.temperature_2m);
+    const feels = toTemp(cur.apparent_temperature);
+    const rain = (d0.precipitation_probability_max || [])[0] || 20;
+    const hum = cur.relative_humidity_2m != null ? cur.relative_humidity_2m : 74;
+    const wind = toWind(cur.wind_speed_10m != null ? cur.wind_speed_10m : 11);
+    const uv = Math.round((d0.uv_index_max || [])[0] || 5);
+    const hi = toTemp((d0.temperature_2m_max || [])[0] || 31);
+    const lo = toTemp((d0.temperature_2m_min || [])[0] || 25);
+    const lines = [
+      'It is currently ' + t + ' and ' + cond + ' in ' + name + '.',
+      'There is a ' + rain + '% chance of rain in ' + name + ' today.',
+      'Feels like ' + feels + ' with ' + hum + '% humidity right now.',
+      'Winds at ' + wind + '. ' + (rain >= 50 ? 'Showers likely later.' : 'Clear conditions ahead.'),
+      'UV index is ' + uv + '. ' + (uv >= 6 ? 'Stay hydrated out there.' : 'A pleasant day outside.'),
+      'Today in ' + name + ': high ' + hi + ', low ' + lo + '. ' + cond + '.',
+      'Weather update for ' + name + ': ' + hum + '% humidity, ' + wind + ' wind.'
+    ];
+    return { title: 'Weather · ' + name, body: lines[Math.abs(seed || 1) % lines.length] };
+  }
+  function showWeatherAlert(seed) {
+    if (!prefs.weatherNotify || !prefs.alerts) return;
+    const msg = weatherAlertText(seed);
+    try {
+      const plugin = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.LocalNotifications;
+      if (plugin && typeof plugin.schedule === 'function') {
+        plugin.schedule({ notifications: [{
+          id: 1000 + (Math.abs(seed || 1) % 90000),
+          title: msg.title, body: msg.body
+        }] }).catch(() => {});
+        return;
+      }
+      if ('Notification' in window && Notification.permission === 'granted') {
+        new Notification(msg.title, { body: msg.body, icon: 'icon-192.png', tag: 'weather-' + (seed || 0) });
+      }
+    } catch { /* notifications optional */ }
+  }
+  async function requestAlertPermission() {
+    try {
+      const plugin = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.LocalNotifications;
+      if (plugin && typeof plugin.requestPermissions === 'function') {
+        await plugin.requestPermissions();
+        toast('Weather alerts enabled');
+        return;
+      }
+      if ('Notification' in window) {
+        const p = await Notification.requestPermission();
+        toast(p === 'granted' ? 'Weather alerts enabled' : 'Notifications not allowed');
+      } else {
+        toast('Notifications not supported here');
+      }
+    } catch { toast('Could not enable alerts'); }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Popovers
+  // ---------------------------------------------------------------------------
+  const popovers = [el.searchPop, el.settingsPop, el.profilePop];
+  function setAria(btn, open) { btn.setAttribute('aria-expanded', open ? 'true' : 'false'); }
+  function closePopovers(except) {
+    for (const p of popovers) if (p !== except) p.classList.add('hidden');
+    setAria(el.cityBtn, except === el.searchPop);
+    setAria(el.settingsBtn, except === el.settingsPop);
+    setAria(el.profileBtn, except === el.profilePop);
+  }
+  function togglePopover(pop, btn) {
+    const isOpen = !pop.classList.contains('hidden');
+    closePopovers();
+    if (!isOpen) { pop.classList.remove('hidden'); setAria(btn, true); }
+  }
+  el.cityBtn.addEventListener('click', () => togglePopover(el.searchPop, el.cityBtn));
+  el.settingsBtn.addEventListener('click', () => togglePopover(el.settingsPop, el.settingsBtn));
+  el.profileBtn.addEventListener('click', () => togglePopover(el.profilePop, el.profileBtn));
+  el.refreshBtn.addEventListener('click', () => { closePopovers(); toast('Updating weather…'); fetchWeather(); });
+  el.wSyncBtn.addEventListener('click', () => toast('Sign-in is currently unavailable.'));
+  el.citySearchInput.addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => searchCities(el.citySearchInput.value.trim()), 350);
+  });
+
+  function applyPrefs() {
+    el.setAutoCover.checked = !!prefs.autoCover;
+    el.setIdle.value = String(prefs.idleSec);
+    el.setKeepDays.value = String(prefs.keepDays);
+    el.setWeatherNotify.checked = !!prefs.weatherNotify;
+    renderWeather();
+  }
+  for (const [input, key] of [[el.wUnit, 'unit'], [el.wWind, 'wind'], [el.wAlerts, 'alerts'], [el.wDark, 'dark']]) {
+    input.addEventListener('change', () => {
+      prefs[key] = input.value !== undefined ? input.value : input.checked;
+      savePrefs();
+      renderWeather();
+    });
+  }
+  applyPrefs();
+  if (!weatherCache) fallbackWeather();
+  renderWeather();
+  fetchWeather();
+  setInterval(fetchWeather, 20 * 60 * 1000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) fetchWeather(); });
+  document.addEventListener('keydown', (e) => {
+    if (chatOpen) {
+      if (e.key === 'Escape') { if (!el.optionsSheet.classList.contains('hidden')) closeOptions(); else lockChat(); }
+      return;
+    }
+    if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+    if (e.key === 'Escape') closePopovers();
+  });
+
+  // ---------------------------------------------------------------------------
+  // Tap sequence
+  // ---------------------------------------------------------------------------
+  const TAP_WINDOW = 5000;
+  let taps = [];
+  const patternButtons = [
+    [el.settingsBtn, 'settings'],
+    [el.profileBtn, 'profile'],
+    [el.cityBtn, 'search'],
+    [el.refreshBtn, 'refresh']
+  ];
+  el.wUnit.addEventListener('pointerdown', () => recordTap('units'));
+  for (const [btn, token] of patternButtons) {
+    btn.addEventListener('pointerdown', () => recordTap(token));
+  }
+  function isPrefix(seq, pattern) {
+    if (seq.length > pattern.length) return false;
+    return seq.every((v, i) => v === pattern[i]);
+  }
+  function recordTap(token) {
+    if (chatOpen) return;
+    const now = Date.now();
+    taps = taps.filter((t) => now - t.ts <= TAP_WINDOW);
+    taps.push({ token, ts: now });
+    const seq = taps.map((t) => t.token);
+    const pattern = prefs.pattern;
+    if (seq.length === pattern.length && seq.every((v, i) => v === pattern[i])) {
+      taps = [];
+      unlockChat();
+      return;
+    }
+    if (!isPrefix(seq, pattern)) {
+      // Keep only the longest suffix that could still start the sequence
+      let kept = [];
+      for (let len = seq.length; len >= 1; len--) {
+        const suffix = seq.slice(-len);
+        if (isPrefix(suffix, pattern)) { kept = suffix; break; }
+      }
+      taps = kept.map((tokenName) => ({ token: tokenName, ts: now }));
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // End-to-end encryption (AES-GCM key derived from room code + passphrase)
+  // ---------------------------------------------------------------------------
+  const enc = new TextEncoder();
+  const dec = new TextDecoder();
+  function b64(bytes) {
+    let s = '';
+    for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+    return btoa(s);
+  }
+  function unb64(str) {
+    const s = atob(str);
+    const out = new Uint8Array(s.length);
+    for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+    return out;
+  }
+  async function deriveKey(room, passphrase) {
+    if (!window.isSecureContext || !crypto.subtle) {
+      throw new Error('Encryption needs HTTPS. Open the app over an https:// link.');
+    }
+    const material = await crypto.subtle.importKey(
+      'raw', enc.encode(passphrase + '::' + room.toUpperCase()), 'PBKDF2', false, ['deriveKey']
+    );
+    return crypto.subtle.deriveKey(
+      { name: 'PBKDF2', salt: enc.encode('weather-room-v3'), iterations: 150000, hash: 'SHA-256' },
+      material,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['encrypt', 'decrypt']
+    );
+  }
+  async function encryptText(text, key) {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, enc.encode(text));
+    return { iv: b64(iv), ct: b64(new Uint8Array(ct)) };
+  }
+  async function decryptMessage(msg, key) {
+    const plain = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: unb64(msg.iv) }, key, unb64(msg.ct)
+    );
+    return dec.decode(plain);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Local encrypted archive (IndexedDB) + image compression
+  // ---------------------------------------------------------------------------
+  let vaultDb = null;
+  function openVault() {
+    if (vaultDb) return Promise.resolve(vaultDb);
+    return new Promise((resolve, reject) => {
+      const req = indexedDB.open('weather_vault_v1', 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains('items')) {
+          const store = db.createObjectStore('items', { keyPath: 'key' });
+          store.createIndex('room', 'room', { unique: false });
+        }
+      };
+      req.onsuccess = () => { vaultDb = req.result; resolve(vaultDb); };
+      req.onerror = () => reject(req.error);
+    });
+  }
+  function vaultTx(mode, fn) {
+    return openVault().then((db) => new Promise((resolve, reject) => {
+      const tx = db.transaction('items', mode);
+      const store = tx.objectStore('items');
+      let result;
+      try { result = fn(store); } catch (e) { reject(e); return; }
+      tx.oncomplete = () => resolve(result && result.result !== undefined ? result.result : undefined);
+      tx.onerror = () => reject(tx.error);
+    }));
+  }
+  function vaultPut(room, msg) {
+    const bytes = Math.ceil((msg.iv.length + msg.ct.length) * 3 / 4);
+    return vaultTx('readwrite', (store) => store.put({
+      key: room + ':' + msg.id, room, id: msg.id, ts: msg.ts,
+      sender: msg.sender, deviceId: msg.deviceId, kind: msg.kind || 'text',
+      iv: msg.iv, ct: msg.ct, bytes
+    }));
+  }
+  function vaultGetAll(room) {
+    return vaultTx('readonly', (store) => store.index('room').getAll(room));
+  }
+  function vaultDelete(keys) {
+    if (!keys.length) return Promise.resolve();
+    return vaultTx('readwrite', (store) => { for (const k of keys) store.delete(k); });
+  }
+  async function pruneVault(room, days, mediaOnly) {
+    if (!days || !room) return 0;
+    const cutoff = Date.now() - days * 86400000;
+    const items = await vaultGetAll(room);
+    const doomed = items.filter((it) => it.ts < cutoff && (!mediaOnly || it.kind === 'image')).map((it) => it.key);
+    await vaultDelete(doomed);
+    return doomed.length;
+  }
+  async function updateStorageInfo() {
+    if (!session) return;
+    try {
+      const items = await vaultGetAll(session.room);
+      const total = items.reduce((n, it) => n + (it.bytes || 0), 0);
+      let quotaText = '';
+      if (navigator.storage && navigator.storage.estimate) {
+        const est = await navigator.storage.estimate();
+        quotaText = ' · Device: ' + (est.usage / 1048576).toFixed(1) + ' MB / ' + (est.quota / 1048576).toFixed(0) + ' MB';
+      }
+      el.storageInfo.textContent = items.length + ' saved messages (' + (total / 1048576).toFixed(2) + ' MB encrypted)' + quotaText;
+    } catch {
+      el.storageInfo.textContent = 'Storage unavailable in this browser.';
+    }
+  }
+
+  function compressImage(file) {
+    return new Promise((resolve, reject) => {
+      if (!file.type.startsWith('image/')) return reject(new Error('Pick an image file.'));
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        URL.revokeObjectURL(url);
+        const maxSide = 1280;
+        const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+        const maxChars = 300 * 1024 * 1.36; // ~300 KB binary after base64
+        let best = null;
+        for (const type of ['image/webp', 'image/jpeg']) {
+          for (const q of [0.72, 0.6, 0.48, 0.36]) {
+            const data = canvas.toDataURL(type, q);
+            if (!best || data.length < best.length) best = data;
+            if (data.length <= maxChars) return resolve(data);
+          }
+        }
+        resolve(best);
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Could not read image.')); };
+      img.src = url;
+    });
+  }
+  async function sendMessage(text, kind) {
+    if (!text || !cryptoKey || !session) return;
+    if (!navigator.onLine) { toast('No connection — reconnect to send.'); return; }
+    try {
+      const payload = await encryptText(text, cryptoKey);
+      const data = await api('/api/messages', {
+        method: 'POST',
+        body: JSON.stringify({ sender: session.name, deviceId, kind: kind || 'text', iv: payload.iv, ct: payload.ct })
+      });
+      await ingest([data.message]);
+    } catch (err) {
+      if (err.status === 401) {
+        if (await tryRejoin()) { toast('Reconnected — tap send again.'); }
+        else toast('Not connected to the room.');
+      } else {
+        toast(err.message || 'Message not sent.');
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Chat state & networking
+  // ---------------------------------------------------------------------------
+  let chatOpen = false;
+  let cryptoKey = null;
+  let currentToken = null;
+  let lastId = 0;
+  let rendered = new Map();
+  let socket = null;
+  let pollTimer = null;
+  let reconnectTimer = null;
+  let idleTimer = null;
+  let fetching = false;
+
+  async function api(path, opts = {}) {
+    const headers = Object.assign({}, opts.headers || {});
+    if (currentToken) headers.Authorization = 'Bearer ' + currentToken;
+    if (opts.body) headers['Content-Type'] = 'application/json';
+    const res = await fetch(apiBase + path, Object.assign({}, opts, { headers }));
+    let data = {};
+    try { data = await res.json(); } catch { /* ignore */ }
+    if (!res.ok) {
+      const err = new Error(data.error || 'Request failed');
+      err.status = res.status;
+      throw err;
+    }
+    return data;
+  }
+
+  function setStatus(text) { el.chatStatus.textContent = text; }
+
+  function messageElement(msg, text) {
+    const isMe = msg.deviceId ? msg.deviceId === deviceId : (session && msg.sender === session.name);
+    const wrap = document.createElement('div');
+    wrap.className = 'msg ' + (isMe ? 'me' : 'them');
+    const bubble = document.createElement('div');
+    bubble.className = 'bubble' + (msg.kind === 'image' ? ' img-bubble' : '');
+    if (msg.kind === 'image') {
+      const img = document.createElement('img');
+      img.src = text;
+      img.alt = 'Photo';
+      img.loading = 'lazy';
+      img.addEventListener('click', () => {
+        el.lightboxImg.src = text;
+        el.lightbox.classList.remove('hidden');
+      });
+      bubble.appendChild(img);
+    } else {
+      bubble.textContent = text;
+    }
+    const meta = document.createElement('div');
+    meta.className = 'meta';
+    const time = new Date(msg.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    meta.textContent = (isMe ? '' : msg.sender + ' · ') + time;
+    wrap.append(bubble, meta);
+    return wrap;
+  }
+
+  function renderMessages() {
+    el.messages.innerHTML = '';
+    const sorted = [...rendered.values()].sort((a, b) => a.id - b.id);
+    for (const item of sorted) {
+      el.messages.appendChild(messageElement(item.msg, item.text));
+    }
+    el.messages.scrollTop = el.messages.scrollHeight;
+  }
+
+  async function ingest(messages, saveLocally = true) {
+    let changed = false;
+    for (const msg of messages) {
+      if (rendered.has(msg.id)) continue;
+      try {
+        const text = await decryptMessage(msg, cryptoKey);
+        rendered.set(msg.id, { msg, text });
+        lastId = Math.max(lastId, msg.id);
+        changed = true;
+        if (saveLocally && session) {
+          try { await vaultPut(session.room, msg); } catch { /* storage full */ }
+        }
+        if (msg.deviceId !== deviceId && !chatOpen) showWeatherAlert(msg.id);
+      } catch { /* message from a different key/room */ }
+    }
+    if (changed && chatOpen) renderMessages();
+  }
+
+  async function fetchMessages() {
+    if (!cryptoKey || fetching) return;
+    fetching = true;
+    try {
+      const data = await api('/api/messages?after=' + lastId);
+      setStatus('Connected');
+      await ingest(data.messages || []);
+    } catch (err) {
+      if (err.status === 401) {
+        await tryRejoin();
+      } else {
+        setStatus(navigator.onLine ? 'Reconnecting…' : 'Offline · saved messages only');
+      }
+    } finally { fetching = false; }
+  }
+
+  async function tryRejoin() {
+    if (!session) return false;
+    try {
+      cryptoKey = await deriveKey(session.room, session.pass);
+      const data = await api('/api/room/join', {
+        method: 'POST',
+        body: JSON.stringify({ room: session.room, passphrase: session.pass })
+      });
+      currentToken = data.token;
+      session.token = currentToken;
+      saveSession();
+      setStatus('Connected');
+      return true;
+    } catch {
+      setStatus('Session expired');
+      return false;
+    }
+  }
+
+  function stopStream() {
+    if (socket) { try { socket.close(); } catch { /* ignore */ } socket = null; }
+    clearInterval(pollTimer); pollTimer = null;
+    clearTimeout(reconnectTimer); reconnectTimer = null;
+  }
+
+  function setPollRate(ms) {
+    clearInterval(pollTimer);
+    pollTimer = setInterval(fetchMessages, ms);
+  }
+
+  function startStream() {
+    stopStream();
+    if (!currentToken) return;
+    // Polling always runs as a safety net (and is the only transport when offline)
+    setPollRate(chatOpen ? 2500 : 5000);
+    fetchMessages();
+    try {
+      const wsBase = (apiBase || location.origin).replace(/^http/, 'ws');
+      const ws = new WebSocket(wsBase + '/api/ws?token=' + encodeURIComponent(currentToken));
+      socket = ws;
+      ws.onopen = () => {
+        if (socket !== ws) return;
+        setStatus('Connected');
+        setPollRate(chatOpen ? 15000 : 60000);
+        fetchMessages();
+      };
+      ws.onmessage = (e) => {
+        try { ingest([JSON.parse(e.data)]); } catch { /* ignore */ }
+      };
+      ws.onclose = () => {
+        if (socket !== ws) return;
+        socket = null;
+        setPollRate(2500);
+        clearTimeout(reconnectTimer);
+        reconnectTimer = setTimeout(async () => {
+          await fetchMessages();
+          startStream();
+        }, 4000);
+      };
+      ws.onerror = () => { /* onclose handles retry */ };
+    } catch { /* polling keeps working */ }
+  }
+
+  async function loadLocalArchive() {
+    if (!session || !cryptoKey) return;
+    try {
+      await pruneVault(session.room, prefs.keepDays, false);
+      const items = await vaultGetAll(session.room);
+      await ingest(items, false);
+    } catch { /* IndexedDB unavailable */ }
+  }
+
+  async function joinRoom(room, passphrase, name) {
+    const cleanRoom = room.trim().toUpperCase();
+    if (!/^[A-Z0-9]{6,12}$/.test(cleanRoom)) throw new Error('Room code should be 6–12 letters or numbers.');
+    if (passphrase.length < 4) throw new Error('Passphrase must be at least 4 characters.');
+    if (!name.trim()) throw new Error('Please enter a name.');
+    if (NATIVE_APP) {
+      const srv = (el.desktopServerInput.value || apiBase || '').trim().replace(/\/+$/, '');
+      if (!srv) throw new Error('Enter your Cloudflare server address first.');
+      apiBase = srv;
+      localStorage.setItem(SERVER_KEY, apiBase);
+      el.serverUrlInput.value = apiBase;
+    }
+    const key = await deriveKey(cleanRoom, passphrase);
+    const data = await api('/api/room/join', {
+      method: 'POST',
+      body: JSON.stringify({ room: cleanRoom, passphrase })
+    });
+    cryptoKey = key;
+    currentToken = data.token;
+    session = { room: cleanRoom, pass: passphrase, name: name.trim().slice(0, 40), token: currentToken };
+    saveSession();
+    lastId = 0;
+    rendered.clear();
+    enterRoomView();
+  }
+
+  function enterRoomView() {
+    el.gate.classList.add('hidden');
+    el.room.classList.remove('hidden');
+    el.sheetRoom.textContent = session.room;
+    el.renameInput.value = session.name;
+    setStatus('Connected');
+    renderMessages();
+    loadLocalArchive().then(() => { renderMessages(); startStream(); });
+  }
+
+  el.joinBtn.addEventListener('click', async () => {
+    el.gateError.textContent = '';
+    el.joinBtn.disabled = true;
+    try {
+      await joinRoom(el.roomInput.value, el.passInput.value, el.nameInput.value);
+    } catch (err) {
+      el.gateError.textContent = err.message || 'Could not connect.';
+    } finally { el.joinBtn.disabled = false; }
+  });
+
+  el.createBtn.addEventListener('click', () => {
+    const alpha = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    let code = '';
+    for (let i = 0; i < 7; i++) code += alpha[Math.floor(Math.random() * alpha.length)];
+    const words = ['cobalt', 'cedar', 'mango', 'quartz', 'harbor', 'maple', 'velvet', 'linen', 'amber', 'sable'];
+    const w1 = words[Math.floor(Math.random() * words.length)];
+    const w2 = words[Math.floor(Math.random() * words.length)];
+    const pass = w1 + '-' + w2 + '-' + Math.floor(10 + Math.random() * 89);
+    el.roomInput.value = code;
+    el.passInput.value = pass;
+    if (!el.nameInput.value.trim()) el.nameInput.value = 'Me';
+    el.gateError.textContent = '';
+    toast('Room created — share the code and passphrase, then tap Open messages.');
+  });
+
+  el.composer.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const text = el.msgInput.value.trim();
+    if (!text || !cryptoKey || !session) return;
+    el.msgInput.value = '';
+    el.msgInput.style.height = 'auto';
+    await sendMessage(text, 'text');
+  });
+  el.attachBtn.addEventListener('click', () => el.imageInput.click());
+  el.imageInput.addEventListener('change', async () => {
+    const file = el.imageInput.files && el.imageInput.files[0];
+    el.imageInput.value = '';
+    if (!file) return;
+    try {
+      toast('Compressing photo…');
+      const dataUrl = await compressImage(file);
+      await sendMessage(dataUrl, 'image');
+    } catch (err) {
+      toast(err.message || 'Could not attach image.');
+    }
+  });
+  el.closeLightbox.addEventListener('click', () => el.lightbox.classList.add('hidden'));
+  el.lightbox.addEventListener('click', (e) => { if (e.target === el.lightbox) el.lightbox.classList.add('hidden'); });
+  el.msgInput.addEventListener('input', () => {
+    el.msgInput.style.height = 'auto';
+    el.msgInput.style.height = Math.min(el.msgInput.scrollHeight, 110) + 'px';
+  });
+  el.msgInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); el.composer.requestSubmit(); }
+  });
+
+  // ---------------------------------------------------------------------------
+  // Unlock / cover
+  // ---------------------------------------------------------------------------
+  function resetIdleTimer() {
+    clearTimeout(idleTimer);
+    idleTimer = null;
+    if (!chatOpen || !prefs.idleSec) return;
+    idleTimer = setTimeout(() => { if (chatOpen) lockChat(); }, prefs.idleSec * 1000);
+  }
+  function unlockChat() {
+    chatOpen = true;
+    closePopovers();
+    closeOptions();
+    el.weather.classList.add('hidden');
+    el.chat.classList.remove('hidden');
+    el.msgInput.value = '';
+    el.msgInput.style.height = 'auto';
+    document.title = 'Weather';
+    if (session && session.room && session.pass) {
+      const saved = readJson(SESSION_KEY, null);
+      if (saved && saved.name) session.name = saved.name;
+      el.gate.classList.add('hidden');
+      el.room.classList.remove('hidden');
+      el.sheetRoom.textContent = session.room;
+      el.renameInput.value = session.name;
+      renderMessages();
+      if (!cryptoKey || !currentToken) {
+        (async () => {
+          try {
+            cryptoKey = await deriveKey(session.room, session.pass);
+            if (session.token) {
+              currentToken = session.token;
+            } else {
+              await tryRejoin();
+            }
+            await loadLocalArchive();
+            renderMessages();
+            startStream();
+          } catch { setStatus('Could not connect'); }
+        })();
+      } else {
+        loadLocalArchive().then(() => { renderMessages(); startStream(); });
+      }
+    } else {
+      el.gate.classList.remove('hidden');
+      el.room.classList.add('hidden');
+      el.roomInput.value = '';
+      el.passInput.value = '';
+      el.nameInput.value = '';
+      el.desktopServerWrap.classList.toggle('hidden', !NATIVE_APP);
+      el.desktopServerInput.value = apiBase || (window.weatherDesktop && window.weatherDesktop.defaultServer) || '';
+      el.gateError.textContent = '';
+      setStatus('Not connected');
+      stopStream();
+    }
+    resetIdleTimer();
+  }
+  function lockChat() {
+    chatOpen = false;
+    closeOptions();
+    startStream();
+    clearTimeout(idleTimer);
+    el.chat.classList.add('hidden');
+    el.weather.classList.remove('hidden');
+    document.title = 'Weather';
+    taps = [];
+    closePopovers();
+    el.msgInput.value = '';
+    el.msgInput.style.height = 'auto';
+  }
+  el.coverBtn.addEventListener('click', lockChat);
+  el.chat.addEventListener('pointerdown', resetIdleTimer, { passive: true });
+  el.chat.addEventListener('keydown', resetIdleTimer);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && chatOpen && prefs.autoCover) lockChat();
+  });
+  window.addEventListener('blur', () => {
+    if (chatOpen && prefs.autoCover) lockChat();
+  });
+
+  // ---------------------------------------------------------------------------
+  // Options sheet
+  // ---------------------------------------------------------------------------
+  const STEP_NAMES = { settings: 'Settings', profile: 'Profile', search: 'Location', refresh: 'Refresh', units: 'Units' };
+  function renderPattern() {
+    el.patternSteps.innerHTML = '';
+    prefs.pattern.forEach((step, i) => {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'step-chip';
+      chip.innerHTML = '<span>' + (i + 1) + '. ' + (STEP_NAMES[step] || step) + '</span><span class="x">×</span>';
+      chip.addEventListener('click', () => {
+        if (prefs.pattern.length <= 1) return;
+        prefs.pattern.splice(i, 1);
+        savePrefs();
+        renderPattern();
+      });
+      el.patternSteps.appendChild(chip);
+    });
+  }
+  function closeOptions() { el.optionsSheet.classList.add('hidden'); }
+  function openOptions() {
+    renderPattern();
+    el.serverUrlInput.value = apiBase;
+    updateStorageInfo();
+    el.optionsSheet.classList.remove('hidden');
+  }
+  el.chatMenuBtn.addEventListener('click', openOptions);
+  el.closeOptions.addEventListener('click', closeOptions);
+  el.optionsSheet.addEventListener('click', (e) => { if (e.target === el.optionsSheet) closeOptions(); });
+  document.querySelectorAll('.pattern-picker button').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (prefs.pattern.length >= 8) { toast('Maximum 8 taps'); return; }
+      prefs.pattern.push(btn.dataset.step);
+      savePrefs();
+      renderPattern();
+    });
+  });
+  el.resetPattern.addEventListener('click', () => {
+    prefs.pattern = DEFAULT_PATTERN.slice();
+    savePrefs();
+    renderPattern();
+  });
+  el.saveName.addEventListener('click', () => {
+    const n = el.renameInput.value.trim().slice(0, 40);
+    if (!n || !session) return;
+    session.name = n;
+    saveSession();
+    toast('Name updated');
+  });
+  el.setAutoCover.addEventListener('change', () => { prefs.autoCover = el.setAutoCover.checked; savePrefs(); });
+  el.setIdle.addEventListener('change', () => { prefs.idleSec = Number(el.setIdle.value); savePrefs(); resetIdleTimer(); });
+  el.enableAlerts.addEventListener('click', requestAlertPermission);
+  el.setWeatherNotify.addEventListener('change', () => { prefs.weatherNotify = el.setWeatherNotify.checked; savePrefs(); });
+  el.testAlert.addEventListener('click', () => { showWeatherAlert(Date.now() % 997); toast('Test weather alert sent'); });
+  el.setKeepDays.addEventListener('change', () => { prefs.keepDays = Number(el.setKeepDays.value); savePrefs(); });
+  el.pruneBtn.addEventListener('click', async () => {
+    if (!session) return;
+    try {
+      const days = prefs.keepDays || 90;
+      const n = await pruneVault(session.room, days, true);
+      updateStorageInfo();
+      toast('Removed ' + n + ' old photo' + (n === 1 ? '' : 's') + ' from this device.');
+    } catch { toast('Could not clear media.'); }
+  });
+  el.saveServerUrl.addEventListener('click', () => {
+    const srv = el.serverUrlInput.value.trim().replace(/\/+$/, '');
+    apiBase = srv;
+    localStorage.setItem(SERVER_KEY, srv);
+    el.desktopServerInput.value = srv;
+    toast(srv ? 'Server address saved' : 'Using this page as the server');
+  });
+  el.copyInvite.addEventListener('click', async () => {
+    if (!session) return;
+    const text = 'Room: ' + session.room + '\nPassphrase: ' + session.pass;
+    try {
+      await navigator.clipboard.writeText(text);
+      toast('Room details copied');
+    } catch {
+      window.prompt('Copy these details:', text);
+    }
+  });
+  el.wipeBtn.addEventListener('click', async () => {
+    const room = session && session.room;
+    localStorage.removeItem(SESSION_KEY);
+    session = null;
+    cryptoKey = null;
+    currentToken = null;
+    lastId = 0;
+    rendered.clear();
+    if (room) {
+      try {
+        const items = await vaultGetAll(room);
+        await vaultDelete(items.map((it) => it.key));
+      } catch { /* ignore */ }
+    }
+    closeOptions();
+    lockChat();
+    toast('Room and saved history forgotten on this device');
+  });
+
+  // Close popovers when tapping elsewhere on the weather screen
+  el.weather.addEventListener('click', (e) => {
+    if (e.target.closest('.popover')) return;
+    closePopovers();
+  });
+
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('sw.js').catch(() => {});
+    });
+  }
+})();

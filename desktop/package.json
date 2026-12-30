@@ -1,0 +1,53 @@
+{
+  "name": "weather",
+  "productName": "Weather",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A simple weather app",
+  "main": "main.js",
+  "scripts": {
+    "sync": "node sync-assets.js",
+    "start": "npm run sync && electron .",
+    "dist:win": "npm run sync && electron-builder --win --x64"
+  },
+  "devDependencies": {
+    "electron": "^45.8.3",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.weather.utility",
+    "productName": "Weather",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "icon.ico",
+      "app/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "config.json",
+        "to": "config.json"
+      }
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "icon": "icon.ico",
+      "artifactName": "Weather-${version}-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": false,
+      "createDesktopShortcut": true
+    },
+    "portable": {
+      "artifactName": "Weather-Portable-${version}.${ext}"
+    }
+  }
+}
