@@ -120,6 +120,28 @@ public class MediaGalleryPlugin extends Plugin {
         }).start();
     }
 
+    @PluginMethod
+    public void getMediaThumb(PluginCall call) {
+        final String id = call.getString("id");
+        final String kind = call.getString("kind");
+        if (id == null || kind == null) {
+            call.reject("missing id/kind");
+            return;
+        }
+        new Thread(() -> {
+            JSObject obj = new JSObject();
+            try {
+                Uri base = "video".equals(kind)
+                    ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                    : MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
+                String thumb = loadThumb(Uri.withAppendedPath(base, id), kind);
+                if (thumb != null) obj.put("thumb", thumb);
+            } catch (Exception ignored) {
+            }
+            call.resolve(obj);
+        }).start();
+    }
+
     private void resolveMedia(final PluginCall call, final int limit) {
         new Thread(() -> {
             try {
@@ -148,17 +170,7 @@ public class MediaGalleryPlugin extends Plugin {
                         j++;
                     }
                 }
-                // Thumbnails only for the items actually shown (faster first load).
-                for (JSObject o : merged) {
-                    String kind = o.optString("kind");
-                    String id = o.optString("id");
-                    if (id == null || id.length() == 0) continue;
-                    Uri base = "video".equals(kind)
-                        ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-                        : MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
-                    String thumb = loadThumb(Uri.withAppendedPath(base, id), kind);
-                    if (thumb != null) o.put("thumb", thumb);
-                }
+                // Thumbnails load lazily per-item via getMediaThumb (fast open).
                 JSArray items = new JSArray();
                 for (JSObject o : merged) items.put(o);
                 JSObject out = new JSObject();
@@ -234,7 +246,7 @@ public class MediaGalleryPlugin extends Plugin {
                     try { retriever.release(); } catch (Exception ignored) { }
                 }
             } else {
-                bmp = decodeSampled(uri, 512);
+                bmp = decodeSampled(uri, 384);
             }
         } catch (Throwable ignored) {
             bmp = null;

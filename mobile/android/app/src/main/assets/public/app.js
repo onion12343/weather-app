@@ -2262,7 +2262,60 @@
     mg.grid.innerHTML = '';
     mg.empty.classList.remove('hidden');
   }
+  let thumbObserver = null;
+  let thumbActive = 0;
+  const thumbQueue = [];
+  function pumpThumbQueue() {
+    while (thumbActive < 4 && thumbQueue.length) {
+      const job = thumbQueue.shift();
+      thumbActive += 1;
+      loadItemThumbNow(job).then(
+        () => { thumbActive -= 1; pumpThumbQueue(); },
+        () => { thumbActive -= 1; pumpThumbQueue(); }
+      );
+    }
+  }
+  async function loadItemThumbNow(job) {
+    const item = job.item, img = job.img, ph = job.ph;
+    if (!item || !img || img.dataset.loaded) return;
+    const plugin = mediaGalleryPlugin();
+    if (!plugin || typeof plugin.getMediaThumb !== 'function') return;
+    try {
+      const res = await withTimeout(plugin.getMediaThumb({ id: String(item.id), kind: item.kind }), 15000);
+      if (res && res.thumb) {
+        item.thumb = res.thumb;
+        img.src = res.thumb;
+        img.classList.remove('hidden');
+        img.dataset.loaded = '1';
+        if (ph) ph.classList.add('hidden');
+      }
+    } catch { /* keep placeholder */ }
+  }
+  function queueItemThumb(btn, item, img, ph) {
+    const job = { item, img, ph };
+    if ('IntersectionObserver' in window) {
+      if (!thumbObserver) {
+        thumbObserver = new IntersectionObserver((entries) => {
+          for (const e of entries) {
+            if (e.isIntersecting && e.target._thumbJob) {
+              thumbQueue.push(e.target._thumbJob);
+              e.target._thumbJob = null;
+              thumbObserver.unobserve(e.target);
+              pumpThumbQueue();
+            }
+          }
+        }, { root: mg.grid, rootMargin: '260px' });
+      }
+      btn._thumbJob = job;
+      thumbObserver.observe(btn);
+    } else {
+      thumbQueue.push(job);
+      pumpThumbQueue();
+    }
+  }
   function renderMediaGrid(items) {
+    if (thumbObserver) thumbObserver.disconnect();
+    thumbQueue.length = 0;
     mg.grid.innerHTML = '';
     items.forEach((item) => {
       const btn = document.createElement('button');
@@ -2271,18 +2324,21 @@
       btn.dataset.kind = item.kind;
       btn.dataset.id = item.id;
       btn.setAttribute('aria-label', (item.kind === 'video' ? 'Select video ' : 'Select photo ') + (item.name || ''));
+      const ph = document.createElement('span');
+      ph.className = 'media-thumb-ph';
+      ph.textContent = item.kind === 'video' ? '▶' : '▣';
+      btn.appendChild(ph);
+      const img = document.createElement('img');
+      img.className = 'media-thumb-img hidden';
+      img.alt = '';
+      img.loading = 'lazy';
       if (item.thumb) {
-        const img = document.createElement('img');
         img.src = item.thumb;
-        img.alt = '';
-        img.loading = 'lazy';
-        btn.appendChild(img);
-      } else {
-        const ph = document.createElement('span');
-        ph.className = 'media-thumb-ph';
-        ph.textContent = item.kind === 'video' ? '▶' : '▣';
-        btn.appendChild(ph);
+        img.classList.remove('hidden');
+        img.dataset.loaded = '1';
+        ph.classList.add('hidden');
       }
+      btn.appendChild(img);
       if (item.kind === 'video') {
         const badge = document.createElement('span');
         badge.className = 'media-badge';
@@ -2291,6 +2347,7 @@
       }
       btn.addEventListener('click', () => selectMediaItem(item, btn));
       mg.grid.appendChild(btn);
+      if (!img.dataset.loaded) queueItemThumb(btn, item, img, ph);
     });
   }
   async function selectMediaItem(item, btn) {
@@ -2338,7 +2395,7 @@
         mg.previewVideo.classList.remove('hidden');
         const pr = mg.previewVideo.play();
         if (pr && pr.catch) pr.catch(() => {});
-      } else if (!item.thumb) {
+      } else {
         mg.previewImg.src = 'data:' + mime + ';base64,' + res.base64;
         mg.previewImg.classList.remove('hidden');
       }
