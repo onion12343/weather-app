@@ -927,14 +927,14 @@
     if (el.replyBar) el.replyBar.classList.add('hidden');
   }
 
-  let swipeWrap = null, swipeStartX = 0, swipeStartY = 0, swipeDx = 0, swipeMoved = 0, swipeDead = false;
+  let swipeWrap = null, swipeStartX = 0, swipeStartY = 0, swipeDx = 0, swipeMoved = 0, swipeDead = false, swipeHorizontal = false;
   let suppressClickUntil = 0;
   let longPressTimer = null;
   let lastTap = { id: 0, ts: 0 };
   el.messages.addEventListener('pointerdown', (e) => {
     const wrap = e.target.closest('.msg');
     if (!wrap) return;
-    swipeWrap = wrap; swipeDead = false;
+    swipeWrap = wrap; swipeDead = false; swipeHorizontal = false;
     swipeStartX = e.clientX; swipeStartY = e.clientY; swipeDx = 0; swipeMoved = 0;
     clearTimeout(longPressTimer);
     longPressTimer = setTimeout(() => {
@@ -949,7 +949,8 @@
     const dx = e.clientX - swipeStartX;
     const dy = e.clientY - swipeStartY;
     swipeMoved = Math.max(swipeMoved, Math.abs(dx), Math.abs(dy));
-    if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) {
+    if (!swipeHorizontal && Math.abs(dx) > 10 && Math.abs(dx) >= Math.abs(dy)) swipeHorizontal = true;
+    if (!swipeHorizontal && Math.abs(dy) > 28 && Math.abs(dy) > Math.abs(dx) * 2) {
       swipeDead = true;
       clearTimeout(longPressTimer);
       swipeWrap.style.transform = '';
@@ -958,13 +959,14 @@
     swipeDx = dx;
     swipeWrap.style.transform = dx > 0 ? 'translateX(' + Math.min(dx, 90) + 'px)' : '';
   });
-  function endSwipe(commit) {
+  function endSwipe(commit, e) {
     clearTimeout(longPressTimer);
     if (!swipeWrap) return;
     const wrap = swipeWrap;
+    if (e && typeof e.clientX === 'number' && swipeStartX) swipeDx = e.clientX - swipeStartX;
     const shouldReply = commit && !swipeDead && swipeDx > 55;
     const wasTap = commit && !swipeDead && swipeMoved < 12;
-    swipeWrap = null; swipeDx = 0; swipeMoved = 0; swipeDead = false;
+    swipeWrap = null; swipeDx = 0; swipeMoved = 0; swipeDead = false; swipeHorizontal = false;
     wrap.style.transition = 'transform .18s ease';
     wrap.style.transform = '';
     setTimeout(() => { wrap.style.transition = ''; }, 200);
@@ -975,7 +977,7 @@
       registerTap(wrap);
     }
   }
-  el.messages.addEventListener('pointerup', () => endSwipe(true));
+  el.messages.addEventListener('pointerup', (e) => endSwipe(true, e));
   el.messages.addEventListener('pointercancel', () => endSwipe(false));
   el.messages.addEventListener('click', (e) => {
     if (Date.now() < suppressClickUntil) {
@@ -1007,6 +1009,15 @@
     sendReaction(trayMsgId, myReactionOn(trayMsgId) === btn.dataset.emoji ? '' : btn.dataset.emoji);
     closeReactTray();
   });
+  el.reactTray.addEventListener('click', async (e) => {
+    const btn = e.target.closest('button.react-copy');
+    if (!btn) return;
+    const txt = trayCopyText;
+    closeReactTray();
+    if (!txt) return;
+    const ok = await copyTextToClipboard(txt);
+    toast(ok ? 'Copied' : 'Copy failed');
+  });
 
   // ---------------------------------------------------------------------------
   // Emoji reactions: double-tap = heart, long-press = tray. Reactions travel
@@ -1017,6 +1028,7 @@
   const REACT_ORDER = ['❤️', '👍', '😂', '😮', '😢', '😡', '👏', '🔥'];
   const REACTIONS_KEY = 'weather_reactions_v1';
   let trayMsgId = 0;
+  let trayCopyText = '';
 
   function isReactText(t) { return typeof t === 'string' && t.startsWith(REACT_PREFIX); }
 
@@ -1105,10 +1117,41 @@
     }
   }
 
+  function copyableTextForId(id) {
+    const item = rendered.get(id);
+    if (!item || item.msg.kind === 'image') return '';
+    const body = splitReplyText(item.text).body;
+    return typeof body === 'string' ? body : '';
+  }
+
+  async function copyTextToClipboard(txt) {
+    try {
+      if (navigator.clipboard && window.isSecureContext && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(txt);
+        return true;
+      }
+    } catch { /* fall through to execCommand */ }
+    const ta = document.createElement('textarea');
+    ta.value = txt;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.left = '-9999px';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch { /* ignore */ }
+    ta.remove();
+    return ok;
+  }
+
   function openReactTray(wrap) {
     const id = Number(wrap.dataset.msgId);
     if (!id) return;
     trayMsgId = id;
+    trayCopyText = copyableTextForId(id);
+    const copyBtn = el.reactTray.querySelector('button.react-copy');
+    if (copyBtn) copyBtn.classList.toggle('hidden', !trayCopyText);
+    try { const sel = window.getSelection(); if (sel) sel.removeAllRanges(); } catch { /* ignore */ }
     const mine = myReactionOn(id);
     el.reactTray.querySelectorAll('button[data-emoji]').forEach((b) => {
       b.classList.toggle('sel', b.dataset.emoji === mine);
@@ -1128,6 +1171,7 @@
   function closeReactTray() {
     if (el.reactTray) el.reactTray.classList.add('hidden');
     trayMsgId = 0;
+    trayCopyText = '';
   }
 
   // Typing indicator: ephemeral control text (never stored as a message,

@@ -170,7 +170,7 @@ button { cursor: pointer; border: 0; background: none; }
 .msg { max-width: 82%; display: flex; flex-direction: column; }
 .msg.me { align-self: flex-end; align-items: flex-end; }
 .msg.them { align-self: flex-start; align-items: flex-start; }
-.bubble { padding: 9px 13px; border-radius: 17px; font-size: 15px; line-height: 1.38; white-space: pre-wrap; word-break: break-word; user-select: text; }
+.bubble { padding: 9px 13px; border-radius: 17px; font-size: 15px; line-height: 1.38; white-space: pre-wrap; word-break: break-word; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: pan-y; }
 .msg.me .bubble { background: var(--bubble-me); color: #fff; border-bottom-right-radius: 5px; }
 .msg.them .bubble { background: var(--bubble-them); color: var(--text); border-bottom-left-radius: 5px; }
 .meta { font-size: 10px; color: var(--muted); margin: 3px 4px 0; }
@@ -365,4 +365,25 @@ button { cursor: pointer; border: 0; background: none; }
   .call-overlay:is(.is-incoming, .is-calling) .call-status::before,
   .call-overlay.is-incoming .call-btn.accept, .rec-eq i { animation: none !important; }
   .call-btn, .memo-play { transition: none; }
+}
+
+/* ---------- Gesture fixes: swipe-reply reliability + no text selection ---------- */
+.messages { touch-action: pan-y; }
+.msg { touch-action: pan-y; -webkit-touch-callout: none; }
+.bubble a, .bubble img, .bubble video { -webkit-touch-callout: none; }
+.react-tray { align-items: center; }
+.react-copy { font-size: 13px; font-weight: 700; color: var(--accent); line-height: 1.2; padding: 6px 8px 6px 12px; margin-left: 2px; border-left: 1px solid var(--line); }
+.react-tray button.react-copy:active { transform: scale(.92); }
+@media (max-width: 360px) {
+  .react-tray button { font-size: 20px; padding: 2px 2px; }
+  .react-copy { font-size: 12px; padding: 5px 6px 5px 9px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .react-copy { transition: none; }
+}
+
+@media (max-width: 430px) {
+  .react-tray { gap: 0; padding: 5px 6px; }
+  .react-tray button { font-size: 20px; padding: 2px 2px; }
+  .react-copy { font-size: 12px; padding: 5px 6px 5px 9px; margin-left: 1px; }
 }
