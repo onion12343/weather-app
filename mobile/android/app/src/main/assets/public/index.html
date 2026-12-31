@@ -156,38 +156,128 @@
     </div>
 
     <div id="room" class="room hidden">
+      <div id="typingBar" class="typing-bar hidden">
+        <span class="typing-dots"><i></i><i></i><i></i></span>
+        <span id="typingWho">Typing</span>
+      </div>
       <div id="messages" class="messages"></div>
+      <div id="replyBar" class="reply-bar hidden">
+        <div class="reply-info">
+          <div id="replyWho" class="reply-who">Replying</div>
+          <div id="replyPreview" class="reply-preview"></div>
+        </div>
+        <button type="button" id="replyCancelBtn" class="reply-cancel" aria-label="Cancel reply">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
       <form id="composer" class="composer" autocomplete="off">
         <button type="button" id="attachBtn" class="attach-btn" aria-label="Attach photo">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l9.2-9.2a3.4 3.4 0 0 1 4.8 4.8l-9.2 9.2a1.8 1.8 0 0 1-2.5-2.5l8.5-8.5"/></svg>
         </button>
         <input id="imageInput" type="file" accept="image/*,video/*" class="hidden">
+        <input id="cameraInput" type="file" accept="image/*,video/*" capture="environment" class="hidden">
         <textarea id="msgInput" rows="1" placeholder="Message" maxlength="2000"></textarea>
+        <button type="button" id="micBtn" class="attach-btn" aria-label="Voice memo">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+        </button>
         <button type="submit" id="sendBtn" class="send-btn" aria-label="Send">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12l16-8-6 16-2.5-6.5L4 12z"/></svg>
         </button>
+        <div id="recBar" class="rec-bar hidden">
+          <span class="rec-dot"></span>
+          <span id="recTime" class="rec-time">00:00</span>
+          <span class="rec-eq" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+          <span class="rec-label">Recording</span>
+          <span class="rec-flex"></span>
+          <button type="button" id="recCancelBtn" class="rec-btn rec-cancel" aria-label="Discard recording">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+          </button>
+          <button type="button" id="recSendBtn" class="rec-btn rec-send" aria-label="Send voice memo">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+          </button>
+        </div>
       </form>
+    </div>
+
+    <div id="reactTray" class="react-tray hidden" role="toolbar" aria-label="React">
+      <button type="button" data-emoji="❤️">❤️</button>
+      <button type="button" data-emoji="👍">👍</button>
+      <button type="button" data-emoji="😂">😂</button>
+      <button type="button" data-emoji="😮">😮</button>
+      <button type="button" data-emoji="😢">😢</button>
+      <button type="button" data-emoji="😡">😡</button>
+      <button type="button" data-emoji="👏">👏</button>
+      <button type="button" data-emoji="🔥">🔥</button>
+      <button type="button" class="react-copy" aria-label="Copy message">Copy</button>
+      <button type="button" class="react-unsend" aria-label="Unsend message">Unsend</button>
     </div>
 
     <div id="callOverlay" class="call-overlay hidden">
       <video id="remoteVideo" class="call-remote" autoplay playsinline></video>
       <video id="localVideo" class="call-local" autoplay playsinline muted></video>
       <div class="call-center">
+        <div id="callAvatar" class="call-avatar" aria-hidden="true">?</div>
         <div id="callPeer" class="call-peer">Calling…</div>
         <div id="callStatus" class="call-status">Connecting…</div>
+        <div id="callModeLabel" class="call-mode-label">Voice call</div>
       </div>
       <div class="call-controls">
-        <button type="button" id="callAcceptBtn" class="call-btn accept" aria-label="Accept call"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></svg></button>
-        <button type="button" id="callDeclineBtn" class="call-btn decline" aria-label="Decline call"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
-        <button type="button" id="callHangupBtn" class="call-btn hangup hidden" aria-label="Hang up"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></svg></button>
-        <button type="button" id="callMuteBtn" class="call-btn hidden" aria-label="Mute"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/></svg></button>
-        <button type="button" id="callCamBtn" class="call-btn hidden" aria-label="Camera on/off"><svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg></button>
+        <button type="button" id="callAcceptBtn" class="call-btn accept" aria-label="Accept call"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></svg><span class="call-btn-label">Answer</span></button>
+        <button type="button" id="callDeclineBtn" class="call-btn decline" aria-label="Decline call"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg><span class="call-btn-label">Decline</span></button>
+        <button type="button" id="callHangupBtn" class="call-btn hangup hidden" aria-label="Hang up"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></svg><span class="call-btn-label">End</span></button>
+        <button type="button" id="callMuteBtn" class="call-btn hidden" aria-label="Mute"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/></svg><span class="call-btn-label">Mute</span></button>
+        <button type="button" id="callCamBtn" class="call-btn hidden" aria-label="Camera on/off"><svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg><span class="call-btn-label">Camera</span></button>
       </div>
     </div>
 
     <div id="lightbox" class="lightbox hidden">
       <button type="button" id="closeLightbox" class="lightbox-close" aria-label="Close">×</button>
       <img id="lightboxImg" alt="">
+    </div>
+
+    <div id="mediaSheet" class="sheet-backdrop hidden">
+      <div class="sheet media-sheet">
+        <div class="sheet-head">
+          <span>Gallery</span>
+          <div class="media-head-actions">
+            <button type="button" id="mediaCameraBtn" class="text-btn" aria-label="Open camera"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg></button>
+            <button type="button" id="closeMedia" class="text-btn">Done</button>
+          </div>
+        </div>
+        <div id="mediaStatus" class="media-status">Loading gallery…</div>
+        <div id="mediaGrid" class="media-grid"></div>
+        <div id="mediaEmpty" class="media-empty hidden">
+          <p>No photos or videos found.</p>
+          <button type="button" id="mediaFallbackBtn" class="secondary-btn">Open file browser</button>
+        </div>
+        <div id="mediaPreviewBar" class="media-previewbar hidden">
+          <img id="mediaPreviewImg" class="hidden" alt="">
+          <video id="mediaPreviewVideo" class="hidden" playsinline muted loop></video>
+          <div class="media-preview-info"><div id="mediaPreviewName"></div><div id="mediaPreviewMeta"></div></div>
+          <button type="button" id="mediaSendBtn" class="small-btn" disabled>Send</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="cameraOverlay" class="camera-overlay hidden">
+      <video id="cameraVideo" class="camera-video" autoplay playsinline muted></video>
+      <img id="cameraPreviewImg" class="camera-preview-img hidden" alt="">
+      <div class="camera-top">
+        <button type="button" id="cameraCloseBtn" class="camera-icon-btn" aria-label="Close camera"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+        <div id="cameraModeLabel" class="camera-mode-label">Camera</div>
+        <span class="camera-top-spacer"></span>
+      </div>
+      <div id="cameraRecLabel" class="camera-rec-label hidden"><span class="rec-dot"></span><span id="cameraRecTime">00:00</span></div>
+      <div class="camera-hint" id="cameraHint">Tap for photo · Hold for video</div>
+      <div class="camera-controls">
+        <button type="button" id="cameraGalleryBtn" class="camera-thumb-btn" aria-label="Open gallery"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg></button>
+        <button type="button" id="cameraShutterBtn" class="camera-shutter" aria-label="Take photo or hold to record video"><span></span></button>
+        <button type="button" id="cameraFlipBtn" class="camera-icon-btn" aria-label="Flip camera"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg></button>
+      </div>
+      <div id="cameraPreviewBar" class="camera-previewbar hidden">
+        <button type="button" id="cameraDiscardBtn" class="camera-preview-btn discard" aria-label="Discard"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+        <button type="button" id="cameraSendBtn" class="camera-preview-btn send" aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4 20-7z"/></svg></button>
+      </div>
     </div>
 
     <div id="optionsSheet" class="sheet-backdrop hidden">

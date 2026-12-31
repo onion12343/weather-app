@@ -387,3 +387,72 @@ button { cursor: pointer; border: 0; background: none; }
   .react-tray button { font-size: 20px; padding: 2px 2px; }
   .react-copy { font-size: 12px; padding: 5px 6px 5px 9px; margin-left: 1px; }
 }
+
+/* ---------- Unsend button ---------- */
+.react-unsend { font-size: 13px; font-weight: 700; color: #dc2626; line-height: 1.2; padding: 6px 8px 6px 12px; margin-left: 2px; border-left: 1px solid var(--line); }
+.react-tray button.react-unsend:active { transform: scale(.92); }
+@media (max-width: 430px) {
+  .react-unsend { font-size: 12px; padding: 5px 6px 5px 9px; margin-left: 1px; }
+}
+@media (max-width: 360px) {
+  .react-tray button { font-size: 18px; }
+}
+
+/* ---------- In-app gallery + camera ---------- */
+.media-sheet { max-height: 88%; }
+.media-head-actions { display: flex; align-items: center; gap: 4px; }
+.media-head-actions svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; vertical-align: -3px; }
+.media-status { padding: 12px 16px 4px; color: var(--muted); font-size: 13px; }
+.media-grid { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; padding: 8px 3px 12px; align-content: start; }
+.media-thumb { position: relative; aspect-ratio: 1; border-radius: 6px; overflow: hidden; background: var(--surface-2); padding: 0; }
+.media-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.media-thumb.selected { outline: 3px solid var(--accent); outline-offset: -3px; }
+.media-thumb-ph { display: grid; place-items: center; width: 100%; height: 100%; font-size: 20px; color: var(--muted); }
+.media-badge { position: absolute; right: 5px; bottom: 5px; background: rgba(0,0,0,.55); color: #fff; font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 999px; font-variant-numeric: tabular-nums; }
+.media-empty { padding: 20px 18px 26px; text-align: center; color: var(--muted); }
+.media-empty p { margin: 0 0 12px; }
+.media-previewbar { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-top: 1px solid var(--line); background: var(--surface); }
+.media-previewbar img, .media-previewbar video { width: 52px; height: 52px; object-fit: cover; border-radius: 10px; background: #000; flex: 0 0 auto; }
+.media-preview-info { flex: 1; min-width: 0; }
+#mediaPreviewName { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#mediaPreviewMeta { font-size: 11px; color: var(--muted); margin-top: 1px; }
+.camera-overlay { position: fixed; inset: 0; z-index: 96; background: #000; display: flex; flex-direction: column; }
+.camera-overlay.hidden { display: none; }
+.camera-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #000; }
+.camera-overlay.front .camera-video { transform: scaleX(-1); }
+.camera-preview-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 2; }
+.camera-top { position: absolute; top: 0; left: 0; right: 0; z-index: 3; display: flex; align-items: flex-start; justify-content: space-between; padding: calc(10px + env(safe-area-inset-top)) 14px 14px; background: linear-gradient(180deg, rgba(0,0,0,.45), transparent); }
+.camera-top-spacer { width: 42px; height: 42px; flex: 0 0 auto; }
+.camera-icon-btn { width: 42px; height: 42px; flex: 0 0 auto; border-radius: 50%; background: rgba(255,255,255,.16); color: #fff; display: grid; place-items: center; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+.camera-icon-btn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.camera-mode-label { color: #fff; font-size: 13px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; text-shadow: 0 1px 8px rgba(0,0,0,.6); padding-top: 10px; }
+.camera-rec-label { position: absolute; top: calc(66px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); z-index: 3; display: flex; gap: 6px; align-items: center; background: rgba(0,0,0,.5); color: #fff; padding: 5px 12px; border-radius: 999px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.camera-rec-label.hidden { display: none; }
+.camera-hint { position: absolute; left: 0; right: 0; bottom: calc(116px + env(safe-area-inset-bottom)); z-index: 3; text-align: center; color: rgba(255,255,255,.88); font-size: 12px; font-weight: 600; text-shadow: 0 1px 6px rgba(0,0,0,.7); pointer-events: none; }
+.camera-controls { position: relative; z-index: 3; margin-top: auto; display: flex; align-items: center; justify-content: space-between; padding: 0 26px calc(26px + env(safe-area-inset-bottom)); }
+.camera-thumb-btn { width: 46px; height: 46px; border-radius: 13px; border: 2px solid rgba(255,255,255,.85); background: rgba(255,255,255,.12) center / cover; color: #fff; display: grid; place-items: center; flex: 0 0 auto; }
+.camera-thumb-btn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.camera-shutter { width: 74px; height: 74px; flex: 0 0 auto; border-radius: 50%; border: 4px solid #fff; background: transparent; display: grid; place-items: center; transition: transform .12s ease; touch-action: none; }
+.camera-shutter span { width: 56px; height: 56px; border-radius: 50%; background: #fff; display: block; transition: transform .18s ease, background .18s ease, border-radius .18s ease; }
+.camera-shutter:active { transform: scale(.94); }
+.camera-shutter.recording span { transform: scale(.6); background: #ef4444; border-radius: 14px; }
+.camera-previewbar { position: absolute; left: 0; right: 0; bottom: 0; z-index: 4; display: flex; justify-content: space-between; padding: 20px 26px calc(26px + env(safe-area-inset-bottom)); background: linear-gradient(0deg, rgba(0,0,0,.55), transparent); }
+.camera-previewbar.hidden { display: none; }
+.camera-preview-btn { width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; color: #fff; box-shadow: 0 8px 22px rgba(0,0,0,.4); }
+.camera-preview-btn.discard { background: #dc2626; }
+.camera-preview-btn.send { background: #22c55e; }
+.camera-preview-btn svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+@media (prefers-reduced-motion: reduce) {
+  .camera-shutter, .camera-shutter span { transition: none; }
+}
+/* ---------- Tray text buttons: small pills (specificity beats emoji rules) ---------- */
+.react-tray button.react-copy { font-size: 11px; font-weight: 700; line-height: 1.2; padding: 4px 9px; margin-left: 5px; border: 0; border-radius: 999px; background: var(--key-op); color: var(--accent); }
+.react-tray button.react-unsend { font-size: 11px; font-weight: 700; line-height: 1.2; padding: 4px 9px; margin-left: 5px; border: 0; border-radius: 999px; background: rgba(220,38,38,.14); color: #dc2626; }
+.react-tray button.react-copy:active, .react-tray button.react-unsend:active { transform: scale(.92); }
+@media (max-width: 430px) {
+  .react-tray button[data-emoji] { font-size: 18px; padding: 1px 1px; }
+  .react-tray button.react-copy, .react-tray button.react-unsend { font-size: 11px; padding: 4px 8px; margin-left: 4px; }
+}
+@media (max-width: 360px) {
+  .react-tray button[data-emoji] { font-size: 17px; }
+}
