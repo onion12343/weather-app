@@ -11,6 +11,9 @@ import android.os.Build;
 import android.provider.MediaStore;
 import android.util.Base64;
 import android.util.Size;
+import android.graphics.Matrix;
+import android.media.ExifInterface;
+import android.media.MediaMetadataRetriever;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -153,7 +156,7 @@ public class MediaGalleryPlugin extends Plugin {
                     Uri base = "video".equals(kind)
                         ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI
                         : MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
-                    String thumb = loadThumb(Uri.withAppendedPath(base, id));
+                    String thumb = loadThumb(Uri.withAppendedPath(base, id), kind);
                     if (thumb != null) o.put("thumb", thumb);
                 }
                 JSArray items = new JSArray();
@@ -208,51 +211,100 @@ public class MediaGalleryPlugin extends Plugin {
         return out;
     }
 
-    private String loadThumb(Uri uri) {
+    private String loadThumb(Uri uri, String kind) {
         Bitmap bmp = null;
         try {
-            ContentResolver resolver = getContext().getContentResolver();
-            if (Build.VERSION.SDK_INT >= 29) {
-                bmp = resolver.loadThumbnail(uri, new Size(180, 180), null);
-            }
-            if (bmp == null) {
-                BitmapFactory.Options opts = new BitmapFactory.Options();
-                opts.inJustDecodeBounds = true;
-                InputStream in = resolver.openInputStream(uri);
-                if (in != null) {
+            if ("video".equals(kind)) {
+                MediaMetadataRetriever retriever = new MediaMetadataRetriever();
+                try {
+                    retriever.setDataSource(getContext(), uri);
+                    int rotation = 0;
                     try {
-                        BitmapFactory.decodeStream(in, null, opts);
-                    } finally {
-                        in.close();
+                        String rotMeta = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION);
+                        if (rotMeta != null) rotation = Integer.parseInt(rotMeta);
+                    } catch (Exception ignored) { }
+                    bmp = retriever.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+                    if (bmp != null && rotation != 0) {
+                        Matrix m = new Matrix();
+                        m.postRotate(rotation);
+                        Bitmap rot = Bitmap.createBitmap(bmp, 0, 0, bmp.getWidth(), bmp.getHeight(), m, true);
+                        if (rot != bmp) { bmp.recycle(); bmp = rot; }
                     }
+                } finally {
+                    try { retriever.release(); } catch (Exception ignored) { }
                 }
-                int sample = 1;
-                while (opts.outWidth / sample > 360 && opts.outHeight / sample > 360) sample *= 2;
-                opts.inSampleSize = sample;
-                opts.inJustDecodeBounds = false;
-                bmp = BitmapFactory.decodeStream(resolver.openInputStream(uri), null, opts);
+            } else {
+                bmp = decodeSampled(uri, 512);
             }
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
             bmp = null;
         }
         if (bmp == null) return null;
+        Bitmap cropped = bmp;
+        Bitmap scaled = bmp;
         try {
-            int s = Math.min(bmp.getWidth(), bmp.getHeight());
-            Bitmap cropped = bmp;
-            if (s > 180) {
-                cropped = Bitmap.createBitmap(bmp, (bmp.getWidth() - s) / 2, (bmp.getHeight() - s) / 2, s, s);
+            int tw = bmp.getWidth();
+            int th = bmp.getHeight();
+            int s = Math.min(tw, th);
+            if (tw != s || th != s) {
+                cropped = Bitmap.createBitmap(bmp, (tw - s) / 2, (th - s) / 2, s, s);
             }
-            Bitmap scaled = Bitmap.createScaledBitmap(cropped, 180, 180, true);
+            scaled = (s == 256) ? cropped : Bitmap.createScaledBitmap(cropped, 256, 256, true);
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
-            boolean ok = scaled.compress(Bitmap.CompressFormat.JPEG, 70, bos);
-            if (scaled != cropped) scaled.recycle();
-            if (cropped != bmp) cropped.recycle();
-            bmp.recycle();
+            boolean ok = scaled.compress(Bitmap.CompressFormat.JPEG, 72, bos);
             if (!ok) return null;
             return "data:image/jpeg;base64," + Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP);
-        } catch (Exception e) {
+        } catch (Throwable e) {
             return null;
+        } finally {
+            try { if (scaled != cropped) scaled.recycle(); } catch (Throwable ignored) { }
+            try { if (cropped != bmp) cropped.recycle(); } catch (Throwable ignored) { }
+            try { bmp.recycle(); } catch (Throwable ignored) { }
         }
+    }
+
+    private Bitmap decodeSampled(Uri uri, int maxDim) throws Exception {
+        ContentResolver resolver = getContext().getContentResolver();
+        BitmapFactory.Options opts = new BitmapFactory.Options();
+        InputStream in = resolver.openInputStream(uri);
+        if (in == null) return null;
+        try {
+            BitmapFactory.decodeStream(in, null, opts);
+        } finally { in.close(); }
+        int longest = Math.max(opts.outWidth, opts.outHeight);
+        int sample = 1;
+        while (longest / sample > maxDim) sample *= 2;
+        opts.inSampleSize = sample;
+        opts.inJustDecodeBounds = false;
+        Bitmap bmp = null;
+        InputStream in2 = resolver.openInputStream(uri);
+        if (in2 != null) {
+            try { bmp = BitmapFactory.decodeStream(in2, null, opts); } finally { in2.close(); }
+        }
+        if (bmp == null) return null;
+        // Respect EXIF orientation (camera photos are often stored rotated).
+        if (Build.VERSION.SDK_INT >= 24) {
+            try {
+                InputStream in3 = resolver.openInputStream(uri);
+                if (in3 != null) {
+                    int deg = 0;
+                    try {
+                        ExifInterface exif = new ExifInterface(in3);
+                        int o = exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL);
+                        if (o == ExifInterface.ORIENTATION_ROTATE_90) deg = 90;
+                        else if (o == ExifInterface.ORIENTATION_ROTATE_180) deg = 180;
+                        else if (o == ExifInterface.ORIENTATION_ROTATE_270) deg = 270;
+                    } catch (Exception ignored) { } finally { try { in3.close(); } catch (Exception ignored) { } }
+                    if (deg != 0) {
+                        Matrix m = new Matrix();
+                        m.postRotate(deg);
+                        Bitmap rot = Bitmap.createBitmap(bmp, 0, 0, bmp.getWidth(), bmp.getHeight(), m, true);
+                        if (rot != bmp) { bmp.recycle(); bmp = rot; }
+                    }
+                }
+            } catch (Exception ignored) { }
+        }
+        return bmp;
     }
 
     private byte[] readCapped(Uri uri, int max) throws Exception {
