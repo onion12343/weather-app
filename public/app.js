@@ -76,13 +76,13 @@
     chatStatus: $('chatStatus'), messages: $('messages'), composer: $('composer'), msgInput: $('msgInput'),
     coverBtn: $('coverBtn'), chatMenuBtn: $('chatMenuBtn'), optionsSheet: $('optionsSheet'),
     voiceCallBtn: $('voiceCallBtn'), videoCallBtn: $('videoCallBtn'), callOverlay: $('callOverlay'),
-    remoteVideo: $('remoteVideo'), localVideo: $('localVideo'), callPeer: $('callPeer'), callStatus: $('callStatus'),
+    remoteVideo: $('remoteVideo'), localVideo: $('localVideo'), callPeer: $('callPeer'), callStatus: $('callStatus'), callAvatar: $('callAvatar'), callModeLabel: $('callModeLabel'),
     callAcceptBtn: $('callAcceptBtn'), callDeclineBtn: $('callDeclineBtn'), callHangupBtn: $('callHangupBtn'),
     callMuteBtn: $('callMuteBtn'), callCamBtn: $('callCamBtn'),
     closeOptions: $('closeOptions'), sheetRoom: $('sheetRoom'), optFriendCode: $('optFriendCode'), optCopyFriendBtn: $('optCopyFriendBtn'), renameInput: $('renameInput'),
     saveName: $('saveName'), patternSteps: $('patternSteps'), resetPattern: $('resetPattern'),
     setAutoCover: $('setAutoCover'), setIdle: $('setIdle'), copyInvite: $('copyInvite'), wipeBtn: $('wipeBtn'),
-    attachBtn: $('attachBtn'), imageInput: $('imageInput'), micBtn: $('micBtn'), recBar: $('recBar'), recTime: $('recTime'), recCancelBtn: $('recCancelBtn'), recSendBtn: $('recSendBtn'), sendBtn: $('sendBtn'), lightbox: $('lightbox'), lightboxImg: $('lightboxImg'),
+    attachBtn: $('attachBtn'), imageInput: $('imageInput'), micBtn: $('micBtn'), recBar: $('recBar'), recTime: $('recTime'), recCancelBtn: $('recCancelBtn'), recSendBtn: $('recSendBtn'), sendBtn: $('sendBtn'), replyBar: $('replyBar'), replyWho: $('replyWho'), replyPreview: $('replyPreview'), replyCancelBtn: $('replyCancelBtn'), reactTray: $('reactTray'), typingBar: $('typingBar'), typingWho: $('typingWho'), lightbox: $('lightbox'), lightboxImg: $('lightboxImg'),
     closeLightbox: $('closeLightbox'), storageInfo: $('storageInfo'), setKeepDays: $('setKeepDays'),
     pruneBtn: $('pruneBtn'), serverUrlInput: $('serverUrlInput'), saveServerUrl: $('saveServerUrl'),
     desktopServerWrap: $('desktopServerWrap'), desktopServerInput: $('desktopServerInput'),
@@ -677,6 +677,10 @@
   }
   async function sendMessage(text, kind, quiet) {
     if (!text || !cryptoKey || !session) return;
+    if (!quiet && replyTo) {
+      text = REPLY_PREFIX + JSON.stringify(replyTo) + '\n' + text;
+      clearReply();
+    }
     if (!navigator.onLine) { if (!quiet) toast('No connection — reconnect to send.'); return; }
     try {
       const payload = await encryptText(text, cryptoKey);
@@ -860,18 +864,435 @@
       });
   }
 
+  // ---------------------------------------------------------------------------
+  // Swipe-to-reply. A reply travels as a normal message whose decrypted text
+  // starts with a REPLY_PREFIX line (JSON of the quoted message) followed by
+  // the actual body (which may be text or a media data URL).
+  // ---------------------------------------------------------------------------
+  const REPLY_PREFIX = '\x01REPLY:';
+  let replyTo = null;
+
+  function splitReplyText(text) {
+    if (typeof text !== 'string' || !text.startsWith(REPLY_PREFIX)) return { quote: null, body: text };
+    const nl = text.indexOf('\n');
+    if (nl < 0) return { quote: null, body: text };
+    try {
+      return { quote: JSON.parse(text.slice(REPLY_PREFIX.length, nl)), body: text.slice(nl + 1) };
+    } catch { return { quote: null, body: text }; }
+  }
+
+  function quoteElement(q) {
+    const box = document.createElement('div');
+    box.className = 'quote-block';
+    const who = document.createElement('div');
+    who.className = 'quote-who';
+    who.textContent = q.sender || 'Message';
+    const prev = document.createElement('div');
+    prev.className = 'quote-preview';
+    prev.textContent = q.preview || '';
+    box.append(who, prev);
+    return box;
+  }
+
+  function previewOfItem(item) {
+    const body = splitReplyText(item.text).body;
+    if (item.msg.kind === 'image' && typeof body === 'string') {
+      if (body.startsWith('data:video')) return 'Video';
+      if (body.startsWith('data:audio')) return 'Voice memo';
+      if (body.startsWith('data:image')) return 'Photo';
+      return 'Media';
+    }
+    const t = String(body || '').replace(/\s+/g, ' ').trim();
+    return t.length > 120 ? t.slice(0, 120) + '\u2026' : t;
+  }
+
+  function setReplyFromWrap(wrap) {
+    const item = rendered.get(Number(wrap.dataset.msgId));
+    if (!item) return;
+    const isMe = item.msg.deviceId ? item.msg.deviceId === deviceId : (session && item.msg.sender === session.name);
+    replyTo = {
+      id: item.msg.id,
+      sender: isMe ? 'You' : (item.msg.sender || 'Friend'),
+      preview: previewOfItem(item)
+    };
+    el.replyWho.textContent = 'Replying to ' + replyTo.sender;
+    el.replyPreview.textContent = replyTo.preview;
+    el.replyBar.classList.remove('hidden');
+    if (navigator.vibrate) { try { navigator.vibrate(8); } catch { /* ignore */ } }
+    el.msgInput.focus();
+  }
+
+  function clearReply() {
+    replyTo = null;
+    if (el.replyBar) el.replyBar.classList.add('hidden');
+  }
+
+  let swipeWrap = null, swipeStartX = 0, swipeStartY = 0, swipeDx = 0, swipeMoved = 0, swipeDead = false;
+  let suppressClickUntil = 0;
+  let longPressTimer = null;
+  let lastTap = { id: 0, ts: 0 };
+  el.messages.addEventListener('pointerdown', (e) => {
+    const wrap = e.target.closest('.msg');
+    if (!wrap) return;
+    swipeWrap = wrap; swipeDead = false;
+    swipeStartX = e.clientX; swipeStartY = e.clientY; swipeDx = 0; swipeMoved = 0;
+    clearTimeout(longPressTimer);
+    longPressTimer = setTimeout(() => {
+      if (swipeWrap === wrap && !swipeDead && swipeMoved < 12) {
+        if (navigator.vibrate) { try { navigator.vibrate(10); } catch { /* ignore */ } }
+        openReactTray(wrap);
+      }
+    }, 480);
+  });
+  el.messages.addEventListener('pointermove', (e) => {
+    if (!swipeWrap || swipeDead) return;
+    const dx = e.clientX - swipeStartX;
+    const dy = e.clientY - swipeStartY;
+    swipeMoved = Math.max(swipeMoved, Math.abs(dx), Math.abs(dy));
+    if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) {
+      swipeDead = true;
+      clearTimeout(longPressTimer);
+      swipeWrap.style.transform = '';
+      return;
+    }
+    swipeDx = dx;
+    swipeWrap.style.transform = dx > 0 ? 'translateX(' + Math.min(dx, 90) + 'px)' : '';
+  });
+  function endSwipe(commit) {
+    clearTimeout(longPressTimer);
+    if (!swipeWrap) return;
+    const wrap = swipeWrap;
+    const shouldReply = commit && !swipeDead && swipeDx > 55;
+    const wasTap = commit && !swipeDead && swipeMoved < 12;
+    swipeWrap = null; swipeDx = 0; swipeMoved = 0; swipeDead = false;
+    wrap.style.transition = 'transform .18s ease';
+    wrap.style.transform = '';
+    setTimeout(() => { wrap.style.transition = ''; }, 200);
+    if (shouldReply) {
+      suppressClickUntil = Date.now() + 350;
+      setReplyFromWrap(wrap);
+    } else if (wasTap) {
+      registerTap(wrap);
+    }
+  }
+  el.messages.addEventListener('pointerup', () => endSwipe(true));
+  el.messages.addEventListener('pointercancel', () => endSwipe(false));
+  el.messages.addEventListener('click', (e) => {
+    if (Date.now() < suppressClickUntil) {
+      e.stopPropagation();
+      e.preventDefault();
+      suppressClickUntil = 0;
+    }
+  }, true);
+  el.replyCancelBtn.addEventListener('click', () => { clearReply(); el.msgInput.focus(); });
+  el.messages.addEventListener('contextmenu', (e) => {
+    const wrap = e.target.closest('.msg');
+    if (wrap) { e.preventDefault(); openReactTray(wrap); }
+  });
+  el.messages.addEventListener('scroll', () => closeReactTray(), { passive: true });
+  document.addEventListener('pointerdown', (e) => {
+    if (!el.reactTray.classList.contains('hidden') && !el.reactTray.contains(e.target)) closeReactTray();
+  }, true);
+  el.messages.addEventListener('click', (e) => {
+    const pill = e.target.closest('.reaction-pill');
+    if (!pill) return;
+    const wrap = pill.closest('.msg');
+    if (!wrap) return;
+    const id = Number(wrap.dataset.msgId);
+    sendReaction(id, myReactionOn(id) === pill.dataset.emoji ? '' : pill.dataset.emoji);
+  });
+  el.reactTray.addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-emoji]');
+    if (!btn || !trayMsgId) return;
+    sendReaction(trayMsgId, myReactionOn(trayMsgId) === btn.dataset.emoji ? '' : btn.dataset.emoji);
+    closeReactTray();
+  });
+
+  // ---------------------------------------------------------------------------
+  // Emoji reactions: double-tap = heart, long-press = tray. Reactions travel
+  // as encrypted control messages (like call signaling) applied to the
+  // target message; state persists per-room and replays from backlog.
+  // ---------------------------------------------------------------------------
+  const REACT_PREFIX = '\x01REACT:';
+  const REACT_ORDER = ['❤️', '👍', '😂', '😮', '😢', '😡', '👏', '🔥'];
+  const REACTIONS_KEY = 'weather_reactions_v1';
+  let trayMsgId = 0;
+
+  function isReactText(t) { return typeof t === 'string' && t.startsWith(REACT_PREFIX); }
+
+  function reactionStoreRoom() {
+    const all = readJson(REACTIONS_KEY, {});
+    if (!session || !session.room) return {};
+    return all[session.room] || {};
+  }
+
+  function myReactionOn(id) {
+    const per = reactionStoreRoom()[id];
+    return (per && per[deviceId]) || '';
+  }
+
+  function aggregatedReactions(id) {
+    const per = reactionStoreRoom()[id] || {};
+    const agg = {};
+    for (const who of Object.keys(per)) {
+      const em = per[who];
+      if (!em) continue;
+      (agg[em] = agg[em] || []).push(who);
+    }
+    return agg;
+  }
+
+  function reactionsBarFor(id) {
+    const agg = aggregatedReactions(id);
+    if (!Object.keys(agg).length) return null;
+    const bar = document.createElement('div');
+    bar.className = 'reactions';
+    for (const emoji of REACT_ORDER) {
+      const whoList = agg[emoji];
+      if (!whoList || !whoList.length) continue;
+      const pill = document.createElement('button');
+      pill.type = 'button';
+      pill.className = 'reaction-pill' + (whoList.includes(deviceId) ? ' mine' : '');
+      pill.dataset.emoji = emoji;
+      pill.textContent = emoji + (whoList.length > 1 ? ' ' + whoList.length : '');
+      bar.appendChild(pill);
+    }
+    return bar;
+  }
+
+  function refreshReactions(id) {
+    const wrap = el.messages.querySelector('.msg[data-msg-id="' + id + '"]');
+    if (!wrap) return;
+    const old = wrap.querySelector('.reactions');
+    if (old) old.remove();
+    const bar = reactionsBarFor(id);
+    if (bar) {
+      const meta = wrap.querySelector('.meta');
+      if (meta) wrap.insertBefore(bar, meta); else wrap.appendChild(bar);
+    }
+  }
+
+  function applyReaction(r, msg) {
+    if (!session || !session.room || !r || !r.id) return;
+    const all = readJson(REACTIONS_KEY, {});
+    const room = all[session.room] || (all[session.room] = {});
+    const per = room[r.id] || (room[r.id] = {});
+    const who = msg.deviceId || msg.sender || '';
+    if (!who) return;
+    if (r.emoji) per[who] = r.emoji; else delete per[who];
+    if (!Object.keys(per).length) delete room[r.id];
+    try {
+      const ids = Object.keys(room);
+      if (ids.length > 500) ids.slice(0, ids.length - 500).forEach((k) => delete room[k]);
+    } catch { /* ignore */ }
+    try { writeJson(REACTIONS_KEY, all); } catch { /* ignore */ }
+    refreshReactions(r.id);
+  }
+
+  async function sendReaction(id, emoji) {
+    if (!session || !cryptoKey || !id) return;
+    await sendMessage(REACT_PREFIX + JSON.stringify({ id, emoji: emoji || '' }), 'text', true);
+  }
+
+  function registerTap(wrap) {
+    const id = Number(wrap.dataset.msgId);
+    const now = Date.now();
+    if (lastTap.id === id && now - lastTap.ts < 320) {
+      lastTap = { id: 0, ts: 0 };
+      sendReaction(id, myReactionOn(id) === '❤️' ? '' : '❤️');
+    } else {
+      lastTap = { id, ts: now };
+    }
+  }
+
+  function openReactTray(wrap) {
+    const id = Number(wrap.dataset.msgId);
+    if (!id) return;
+    trayMsgId = id;
+    const mine = myReactionOn(id);
+    el.reactTray.querySelectorAll('button[data-emoji]').forEach((b) => {
+      b.classList.toggle('sel', b.dataset.emoji === mine);
+    });
+    el.reactTray.classList.remove('hidden');
+    const bubble = wrap.querySelector('.bubble') || wrap;
+    const r = bubble.getBoundingClientRect();
+    const tw = el.reactTray.offsetWidth, th = el.reactTray.offsetHeight;
+    let left = r.left + r.width / 2 - tw / 2;
+    left = Math.max(8, Math.min(left, window.innerWidth - tw - 8));
+    let top = r.top - th - 10;
+    if (top < 8) top = r.bottom + 10;
+    el.reactTray.style.left = left + 'px';
+    el.reactTray.style.top = top + 'px';
+  }
+
+  function closeReactTray() {
+    if (el.reactTray) el.reactTray.classList.add('hidden');
+    trayMsgId = 0;
+  }
+
+  // Typing indicator: ephemeral control text (never stored as a message,
+  // and ignored when replayed from old backlog by timestamp).
+  const TYPING_PREFIX = '\x01TYPING:';
+  let typingTimer = null;
+  let lastTypingSentAt = 0;
+  function isTypingText(t) { return typeof t === 'string' && t.startsWith(TYPING_PREFIX); }
+  function showTyping(who) {
+    if (!el.typingBar) return;
+    el.typingWho.textContent = who ? who + ' is typing' : 'Typing';
+    el.typingBar.classList.remove('hidden');
+    clearTimeout(typingTimer);
+    typingTimer = setTimeout(() => el.typingBar.classList.add('hidden'), 4000);
+  }
+  function hideTyping() {
+    clearTimeout(typingTimer);
+    if (el.typingBar) el.typingBar.classList.add('hidden');
+  }
+  function maybeSendTyping() {
+    if (!session || !cryptoKey || !chatOpen) return;
+    const now = Date.now();
+    if (now - lastTypingSentAt < 2500) return;
+    lastTypingSentAt = now;
+    sendMessage(TYPING_PREFIX, 'text', true);
+  }
+  el.msgInput.addEventListener('input', maybeSendTyping);
+
+
+  function formatMemoTime(sec) {
+    if (!isFinite(sec) || sec < 0) sec = 0;
+    sec = Math.floor(sec);
+    return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
+  }
+
+  function memoPlayerElement(src) {
+    const root = document.createElement('div');
+    root.className = 'memo-player';
+    const au = document.createElement('audio');
+    au.className = 'memo-audio';
+    au.src = src;
+    au.preload = 'metadata';
+    const play = document.createElement('button');
+    play.type = 'button';
+    play.className = 'memo-play';
+    play.setAttribute('aria-label', 'Play voice memo');
+    play.innerHTML = '<svg class="memo-ico-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>'
+      + '<svg class="memo-ico-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>';
+    const main = document.createElement('div');
+    main.className = 'memo-main';
+    const wave = document.createElement('div');
+    wave.className = 'memo-wave';
+    wave.setAttribute('role', 'slider');
+    wave.setAttribute('tabindex', '0');
+    wave.setAttribute('aria-label', 'Seek voice memo');
+    wave.setAttribute('aria-valuemin', '0');
+    wave.setAttribute('aria-valuemax', '100');
+    wave.setAttribute('aria-valuenow', '0');
+    const bars = [];
+    for (let i = 0; i < 30; i += 1) {
+      const code = src.charCodeAt(Math.floor((i + 1) * src.length / 31)) || 0;
+      const bar = document.createElement('i');
+      bar.style.height = (8 + ((code * 7 + i * 11) % 19)) + 'px';
+      wave.appendChild(bar);
+      bars.push(bar);
+    }
+    const times = document.createElement('div');
+    times.className = 'memo-times';
+    const cur = document.createElement('span');
+    cur.className = 'memo-cur';
+    cur.textContent = '0:00';
+    const dur = document.createElement('span');
+    dur.className = 'memo-dur';
+    dur.textContent = '0:00';
+    times.appendChild(cur);
+    times.appendChild(dur);
+    main.appendChild(wave);
+    main.appendChild(times);
+    const speed = document.createElement('button');
+    speed.type = 'button';
+    speed.className = 'memo-speed';
+    speed.setAttribute('aria-label', 'Playback speed');
+    speed.textContent = '1×';
+    function renderProgress() {
+      const d = au.duration;
+      const r = (d && isFinite(d)) ? Math.min(1, au.currentTime / d) : 0;
+      const n = Math.round(r * bars.length);
+      bars.forEach((bar, i) => bar.classList.toggle('played', i < n || r >= 1));
+      cur.textContent = formatMemoTime(au.currentTime);
+      wave.setAttribute('aria-valuenow', String(Math.round(r * 100)));
+    }
+    function setPlayingIcon() {
+      const playing = !au.paused && !au.ended;
+      root.classList.toggle('playing', playing);
+      play.setAttribute('aria-label', playing ? 'Pause voice memo' : 'Play voice memo');
+    }
+    function seekByRatio(ratio) {
+      const d = au.duration;
+      if (!d || !isFinite(d)) return;
+      ratio = Math.max(0, Math.min(1, ratio));
+      try { au.currentTime = ratio * d; } catch { /* ignore */ }
+      renderProgress();
+    }
+    play.addEventListener('pointerdown', (e) => e.stopPropagation());
+    play.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (au.paused || au.ended) {
+        document.querySelectorAll('.memo-audio').forEach((other) => { if (other !== au && !other.paused) other.pause(); });
+        if (au.ended) { try { au.currentTime = 0; } catch { /* ignore */ } }
+        const pr = au.play();
+        if (pr && pr.catch) pr.catch(() => toast('Could not play voice memo'));
+      } else {
+        au.pause();
+      }
+    });
+    wave.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      const rect = wave.getBoundingClientRect();
+      if (rect.width) seekByRatio((e.clientX - rect.left) / rect.width);
+    });
+    wave.addEventListener('click', (e) => e.stopPropagation());
+    wave.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      const d = au.duration;
+      if (!d || !isFinite(d)) return;
+      if (e.key === 'ArrowRight') { au.currentTime = Math.min(d, au.currentTime + 5); renderProgress(); }
+      else if (e.key === 'ArrowLeft') { au.currentTime = Math.max(0, au.currentTime - 5); renderProgress(); }
+      else if (e.key === 'Home') { au.currentTime = 0; renderProgress(); }
+      else if (e.key === 'End') { au.currentTime = d; renderProgress(); }
+    });
+    const rates = [1, 1.25, 1.5, 2];
+    let rateIdx = 0;
+    speed.addEventListener('pointerdown', (e) => e.stopPropagation());
+    speed.addEventListener('click', (e) => {
+      e.stopPropagation();
+      rateIdx = (rateIdx + 1) % rates.length;
+      au.playbackRate = rates[rateIdx];
+      speed.textContent = (rates[rateIdx] === 1 ? '1' : String(rates[rateIdx])) + '×';
+    });
+    au.addEventListener('loadedmetadata', () => { dur.textContent = formatMemoTime(au.duration); renderProgress(); });
+    au.addEventListener('durationchange', () => { dur.textContent = formatMemoTime(au.duration); renderProgress(); });
+    au.addEventListener('timeupdate', renderProgress);
+    au.addEventListener('play', setPlayingIcon);
+    au.addEventListener('pause', setPlayingIcon);
+    au.addEventListener('ended', () => { setPlayingIcon(); renderProgress(); });
+    root.appendChild(play);
+    root.appendChild(main);
+    root.appendChild(speed);
+    root.appendChild(au);
+    renderProgress();
+    return root;
+  }
+
   function messageElement(msg, text) {
     const isMe = msg.deviceId ? msg.deviceId === deviceId : (session && msg.sender === session.name);
     const wrap = document.createElement('div');
     wrap.className = 'msg ' + (isMe ? 'me' : 'them');
+    wrap.dataset.msgId = msg.id;
     const bubble = document.createElement('div');
     bubble.className = 'bubble' + (msg.kind === 'image' ? ' img-bubble' : '');
+    const replySplit = splitReplyText(text);
+    text = replySplit.body;
+    if (replySplit.quote) bubble.appendChild(quoteElement(replySplit.quote));
     if (msg.kind === 'image' && typeof text === 'string' && text.startsWith('data:audio')) {
-      const au = document.createElement('audio');
-      au.src = text;
-      au.controls = true;
-      au.preload = 'metadata';
-      bubble.appendChild(au);
+      bubble.appendChild(memoPlayerElement(text));
     } else if (msg.kind === 'image' && typeof text === 'string' && text.startsWith('data:video')) {
       const vid = document.createElement('video');
       vid.src = text;
@@ -896,7 +1317,10 @@
     meta.className = 'meta';
     const time = new Date(msg.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     meta.textContent = (isMe ? '' : msg.sender + ' · ') + time;
-    wrap.append(bubble, meta);
+    wrap.appendChild(bubble);
+    const rbar = reactionsBarFor(msg.id);
+    if (rbar) wrap.appendChild(rbar);
+    wrap.appendChild(meta);
     return wrap;
   }
 
@@ -911,6 +1335,7 @@
 
   async function ingest(messages, saveLocally = true) {
     let changed = false;
+    let newestId = 0;
     for (const msg of messages) {
       if (rendered.has(msg.id)) continue;
       try {
@@ -926,18 +1351,36 @@
           }
           continue;
         }
+        if (isReactText(text)) {
+          let r = null;
+          try { r = JSON.parse(text.slice(REACT_PREFIX.length)); } catch { /* ignore */ }
+          if (r && r.id) applyReaction(r, msg);
+          continue;
+        }
+        if (isTypingText(text)) {
+          if (msg.ts && Date.now() - msg.ts < 10000 && session && msg.sender && msg.sender !== session.name) showTyping(msg.sender);
+          continue;
+        }
         rendered.set(msg.id, { msg, text });
+        newestId = Math.max(newestId, msg.id);
         changed = true;
         if (saveLocally && session) {
           try { await vaultPut(session.room, msg); } catch { /* storage full */ }
         }
         if (msg.deviceId !== deviceId) {
+          hideTyping();
           if (session && msg.sender !== session.name) lastPeerName = msg.sender;
           if (!chatOpen) showWeatherAlert(msg.id);
         }
       } catch { /* message from a different key/room */ }
     }
-    if (changed && chatOpen) renderMessages();
+    if (changed && chatOpen) {
+      renderMessages();
+      if (newestId) {
+        const freshWrap = el.messages.querySelector('.msg[data-msg-id="' + newestId + '"]');
+        if (freshWrap) freshWrap.classList.add('fresh');
+      }
+    }
   }
 
   async function fetchMessages() {
@@ -1161,17 +1604,37 @@
   let pc = null, localStream = null, remoteStream = null;
   let callState = 'idle', activeCallId = null, callMode = 'audio';
   let pendingOffer = null, remoteIceQueue = [], ringTimer = null, lastPeerName = '';
+  let callTimerId = null, callConnectedAt = 0;
   function isSignalText(text) { return typeof text === 'string' && text.indexOf(CALL_PREFIX) === 0; }
   async function sendSignal(obj) {
     if (!cryptoKey || !session) return;
     try { await sendMessage(CALL_PREFIX + JSON.stringify(obj), 'signal', true); } catch { /* transport retries via polling */ }
   }
   function peerLabel() { return lastPeerName || 'your friend'; }
-  function setCallStatus(t) { if (el.callStatus) el.callStatus.textContent = t; }
-  function setCallPeer(t) { if (el.callPeer) el.callPeer.textContent = t; }
+  function fmtCallDuration(ms) { const s = Math.floor(ms / 1000); return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0'); }
+  function stopCallTimer() { if (callTimerId) { clearInterval(callTimerId); callTimerId = null; } }
+  function startCallTimer() {
+    if (callTimerId) return;
+    callConnectedAt = Date.now();
+    if (el.callStatus) el.callStatus.textContent = 'Connected · 00:00';
+    callTimerId = setInterval(() => {
+      if (callState !== 'connected') { stopCallTimer(); return; }
+      if (el.callStatus) el.callStatus.textContent = 'Connected · ' + fmtCallDuration(Date.now() - callConnectedAt);
+    }, 1000);
+  }
+  function setCallStatus(t) { if (el.callStatus) el.callStatus.textContent = t; if (t === 'Connected') startCallTimer(); }
+  function setCallPeer(t) {
+    if (el.callPeer) el.callPeer.textContent = t;
+    if (el.callAvatar) { const nm = (t || '').trim(); const ch = (nm && nm !== 'your friend') ? nm.charAt(0) : '?'; el.callAvatar.textContent = ch.toUpperCase(); }
+  }
   function updateCallButtons() {
     const incoming = callState === 'incoming';
     const inCall = callState === 'calling' || callState === 'connected';
+    if (el.callOverlay) {
+      el.callOverlay.classList.toggle('is-incoming', incoming);
+      el.callOverlay.classList.toggle('is-calling', callState === 'calling');
+      el.callOverlay.classList.toggle('is-connected', callState === 'connected');
+    }
     if (el.callAcceptBtn) el.callAcceptBtn.classList.toggle('hidden', !incoming);
     if (el.callDeclineBtn) el.callDeclineBtn.classList.toggle('hidden', !incoming);
     if (el.callHangupBtn) el.callHangupBtn.classList.toggle('hidden', !inCall);
@@ -1182,6 +1645,7 @@
     if (!el.callOverlay) return;
     el.callOverlay.classList.toggle('video', callMode === 'video');
     el.callOverlay.classList.toggle('audio-only', callMode !== 'video');
+    if (el.callModeLabel) el.callModeLabel.textContent = callMode === 'video' ? 'Video call' : 'Voice call';
     el.callOverlay.classList.remove('hidden');
     updateCallButtons();
   }
@@ -1189,6 +1653,7 @@
   function attachLocal() {
     if (el.localVideo && localStream) {
       el.localVideo.srcObject = localStream;
+      el.localVideo.classList.add('has-stream');
       const pr = el.localVideo.play(); if (pr && pr.catch) pr.catch(() => {});
     }
   }
@@ -1219,6 +1684,7 @@
       if (conn.connectionState === 'connected') {
         callState = 'connected';
         clearTimeout(ringTimer);
+        setCallPeer(peerLabel());
         setCallStatus('Connected');
         updateCallButtons();
       } else if (conn.connectionState === 'failed' || conn.connectionState === 'closed') {
@@ -1234,14 +1700,15 @@
   }
   function cleanupCall() {
     clearTimeout(ringTimer); ringTimer = null;
+    stopCallTimer();
     if (localStream) { localStream.getTracks().forEach((t) => { try { t.stop(); } catch { /* ignore */ } }); localStream = null; }
     if (pc) { try { pc.close(); } catch { /* ignore */ } pc = null; }
     remoteStream = null;
     if (el.remoteVideo) el.remoteVideo.srcObject = null;
-    if (el.localVideo) el.localVideo.srcObject = null;
+    if (el.localVideo) { el.localVideo.srcObject = null; el.localVideo.classList.remove('has-stream'); }
     pendingOffer = null; activeCallId = null; callState = 'idle'; remoteIceQueue = [];
-    if (el.callMuteBtn) el.callMuteBtn.classList.remove('off');
-    if (el.callCamBtn) el.callCamBtn.classList.remove('off');
+    if (el.callMuteBtn) { el.callMuteBtn.classList.remove('off'); const ml = el.callMuteBtn.querySelector('.call-btn-label'); if (ml) ml.textContent = 'Mute'; el.callMuteBtn.setAttribute('aria-label', 'Mute'); }
+    if (el.callCamBtn) { el.callCamBtn.classList.remove('off'); const cl = el.callCamBtn.querySelector('.call-btn-label'); if (cl) cl.textContent = 'Camera'; el.callCamBtn.setAttribute('aria-label', 'Camera on/off'); }
     hideCallUI();
     updateCallButtons();
   }
@@ -1331,6 +1798,7 @@
           await flushIceQueue();
           callState = 'connected';
           clearTimeout(ringTimer);
+          setCallPeer(peerLabel());
           setCallStatus('Connected');
           updateCallButtons();
         } catch { /* ignore */ }
@@ -1364,6 +1832,7 @@
     tr.enabled = !tr.enabled;
     el.callMuteBtn.classList.toggle('off', !tr.enabled);
     el.callMuteBtn.setAttribute('aria-label', tr.enabled ? 'Mute' : 'Unmute');
+    const ml = el.callMuteBtn.querySelector('.call-btn-label'); if (ml) ml.textContent = tr.enabled ? 'Mute' : 'Muted';
   });
   if (el.callCamBtn) el.callCamBtn.addEventListener('click', () => {
     if (!localStream) return;
@@ -1371,6 +1840,7 @@
     if (!tracks.length) return;
     tracks.forEach((tr) => { tr.enabled = !tr.enabled; });
     el.callCamBtn.classList.toggle('off', !tracks[0].enabled);
+    const cl = el.callCamBtn.querySelector('.call-btn-label'); if (cl) cl.textContent = tracks[0].enabled ? 'Camera' : 'Off';
   });
 
   el.composer.addEventListener('submit', async (e) => {
@@ -1671,6 +2141,8 @@
   }
   function lockChat() {
     discardRecording();
+    clearReply();
+    hideTyping();
     chatOpen = false;
     closeOptions();
     startStream();

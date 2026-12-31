@@ -156,7 +156,20 @@
     </div>
 
     <div id="room" class="room hidden">
+      <div id="typingBar" class="typing-bar hidden">
+        <span class="typing-dots"><i></i><i></i><i></i></span>
+        <span id="typingWho">Typing</span>
+      </div>
       <div id="messages" class="messages"></div>
+      <div id="replyBar" class="reply-bar hidden">
+        <div class="reply-info">
+          <div id="replyWho" class="reply-who">Replying</div>
+          <div id="replyPreview" class="reply-preview"></div>
+        </div>
+        <button type="button" id="replyCancelBtn" class="reply-cancel" aria-label="Cancel reply">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
       <form id="composer" class="composer" autocomplete="off">
         <button type="button" id="attachBtn" class="attach-btn" aria-label="Attach photo">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l9.2-9.2a3.4 3.4 0 0 1 4.8 4.8l-9.2 9.2a1.8 1.8 0 0 1-2.5-2.5l8.5-8.5"/></svg>
@@ -172,6 +185,7 @@
         <div id="recBar" class="rec-bar hidden">
           <span class="rec-dot"></span>
           <span id="recTime" class="rec-time">00:00</span>
+          <span class="rec-eq" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
           <span class="rec-label">Recording</span>
           <span class="rec-flex"></span>
           <button type="button" id="recCancelBtn" class="rec-btn rec-cancel" aria-label="Discard recording">
@@ -184,19 +198,32 @@
       </form>
     </div>
 
+    <div id="reactTray" class="react-tray hidden" role="toolbar" aria-label="React">
+      <button type="button" data-emoji="❤️">❤️</button>
+      <button type="button" data-emoji="👍">👍</button>
+      <button type="button" data-emoji="😂">😂</button>
+      <button type="button" data-emoji="😮">😮</button>
+      <button type="button" data-emoji="😢">😢</button>
+      <button type="button" data-emoji="😡">😡</button>
+      <button type="button" data-emoji="👏">👏</button>
+      <button type="button" data-emoji="🔥">🔥</button>
+    </div>
+
     <div id="callOverlay" class="call-overlay hidden">
       <video id="remoteVideo" class="call-remote" autoplay playsinline></video>
       <video id="localVideo" class="call-local" autoplay playsinline muted></video>
       <div class="call-center">
+        <div id="callAvatar" class="call-avatar" aria-hidden="true">?</div>
         <div id="callPeer" class="call-peer">Calling…</div>
         <div id="callStatus" class="call-status">Connecting…</div>
+        <div id="callModeLabel" class="call-mode-label">Voice call</div>
       </div>
       <div class="call-controls">
-        <button type="button" id="callAcceptBtn" class="call-btn accept" aria-label="Accept call"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></svg></button>
-        <button type="button" id="callDeclineBtn" class="call-btn decline" aria-label="Decline call"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
-        <button type="button" id="callHangupBtn" class="call-btn hangup hidden" aria-label="Hang up"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></svg></button>
-        <button type="button" id="callMuteBtn" class="call-btn hidden" aria-label="Mute"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/></svg></button>
-        <button type="button" id="callCamBtn" class="call-btn hidden" aria-label="Camera on/off"><svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg></button>
+        <button type="button" id="callAcceptBtn" class="call-btn accept" aria-label="Accept call"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></svg><span class="call-btn-label">Answer</span></button>
+        <button type="button" id="callDeclineBtn" class="call-btn decline" aria-label="Decline call"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg><span class="call-btn-label">Decline</span></button>
+        <button type="button" id="callHangupBtn" class="call-btn hangup hidden" aria-label="Hang up"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></svg><span class="call-btn-label">End</span></button>
+        <button type="button" id="callMuteBtn" class="call-btn hidden" aria-label="Mute"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/></svg><span class="call-btn-label">Mute</span></button>
+        <button type="button" id="callCamBtn" class="call-btn hidden" aria-label="Camera on/off"><svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg><span class="call-btn-label">Camera</span></button>
       </div>
     </div>
 
