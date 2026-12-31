@@ -42,9 +42,9 @@ public class MediaGalleryPlugin extends Plugin {
     private boolean hasPermissions() {
         if (getActivity() == null) return false;
         for (String p : requiredPermissions()) {
-            if (getActivity().checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED) return false;
+            if (getActivity().checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED) return true;
         }
-        return true;
+        return false;
     }
 
     @PluginMethod
@@ -61,7 +61,7 @@ public class MediaGalleryPlugin extends Plugin {
             final PluginCall pending = call;
             final int pendingLimitValue = limit;
             try {
-                getActivity().requestPermissions(requiredPermissions(), PERM_REQUEST_CODE);
+                getActivity().runOnUiThread(() -> getActivity().requestPermissions(requiredPermissions(), PERM_REQUEST_CODE));
             } catch (Exception e) {
                 call.reject("permission request failed");
                 return;
@@ -120,22 +120,44 @@ public class MediaGalleryPlugin extends Plugin {
     private void resolveMedia(final PluginCall call, final int limit) {
         new Thread(() -> {
             try {
-                List<JSObject> images = collect(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "image", limit);
-                List<JSObject> videos = collect(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, "video", limit);
-                JSArray items = new JSArray();
+                List<JSObject> images = new ArrayList<>();
+                List<JSObject> videos = new ArrayList<>();
+                try {
+                    images = collect(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "image", limit);
+                } catch (Exception ignored) {
+                    // One media type failing must not kill the whole gallery.
+                }
+                try {
+                    videos = collect(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, "video", limit);
+                } catch (Exception ignored) {
+                }
+                List<JSObject> merged = new ArrayList<>();
                 int i = 0;
                 int j = 0;
-                while (items.length() < limit && (i < images.size() || j < videos.size())) {
+                while (merged.size() < limit && (i < images.size() || j < videos.size())) {
                     long di = i < images.size() ? images.get(i).optLong("dateTaken") : Long.MIN_VALUE;
                     long dv = j < videos.size() ? videos.get(j).optLong("dateTaken") : Long.MIN_VALUE;
                     if (di >= dv) {
-                        items.put(images.get(i));
+                        merged.add(images.get(i));
                         i++;
                     } else {
-                        items.put(videos.get(j));
+                        merged.add(videos.get(j));
                         j++;
                     }
                 }
+                // Thumbnails only for the items actually shown (faster first load).
+                for (JSObject o : merged) {
+                    String kind = o.optString("kind");
+                    String id = o.optString("id");
+                    if (id == null || id.length() == 0) continue;
+                    Uri base = "video".equals(kind)
+                        ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                        : MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
+                    String thumb = loadThumb(Uri.withAppendedPath(base, id));
+                    if (thumb != null) o.put("thumb", thumb);
+                }
+                JSArray items = new JSArray();
+                for (JSObject o : merged) items.put(o);
                 JSObject out = new JSObject();
                 out.put("items", items);
                 call.resolve(out);
@@ -150,9 +172,9 @@ public class MediaGalleryPlugin extends Plugin {
         ContentResolver resolver = getContext().getContentResolver();
         boolean isVideo = "video".equals(kind);
         String[] proj = isVideo
-            ? new String[]{MediaStore.Video.Media._ID, MediaStore.Video.Media.MIME_TYPE, MediaStore.Video.Media.DISPLAY_NAME, MediaStore.Video.Media.DATE_TAKEN, MediaStore.Video.Media.DATE_ADDED, MediaStore.Video.Media.DURATION, MediaStore.Video.Media.SIZE, MediaStore.Video.Media.WIDTH, MediaStore.Video.Media.HEIGHT}
-            : new String[]{MediaStore.Images.Media._ID, MediaStore.Images.Media.MIME_TYPE, MediaStore.Images.Media.DISPLAY_NAME, MediaStore.Images.Media.DATE_TAKEN, MediaStore.Images.Media.DATE_ADDED, MediaStore.Images.Media.SIZE, MediaStore.Images.Media.WIDTH, MediaStore.Images.Media.HEIGHT};
-        String sort = MediaStore.MediaColumns.DATE_TAKEN + " DESC LIMIT " + limit;
+            ? new String[]{MediaStore.Video.Media._ID, MediaStore.Video.Media.MIME_TYPE, MediaStore.Video.Media.DISPLAY_NAME, MediaStore.Video.Media.DATE_ADDED, MediaStore.Video.Media.DURATION, MediaStore.Video.Media.SIZE, MediaStore.Video.Media.WIDTH, MediaStore.Video.Media.HEIGHT}
+            : new String[]{MediaStore.Images.Media._ID, MediaStore.Images.Media.MIME_TYPE, MediaStore.Images.Media.DISPLAY_NAME, MediaStore.Images.Media.DATE_ADDED, MediaStore.Images.Media.SIZE, MediaStore.Images.Media.WIDTH, MediaStore.Images.Media.HEIGHT};
+        String sort = MediaStore.MediaColumns.DATE_ADDED + " DESC";
         Cursor c = resolver.query(uri, proj, null, null, sort);
         if (c == null) return out;
         try {
@@ -165,10 +187,9 @@ public class MediaGalleryPlugin extends Plugin {
                 if (mime != null) o.put("mime", mime);
                 String name = c.getString(2);
                 if (name != null) o.put("name", name);
-                long taken = c.getLong(3);
-                if (taken <= 0) taken = c.getLong(4) * 1000L;
+                long taken = c.getLong(3) * 1000L;
                 o.put("dateTaken", taken);
-                int idx = 5;
+                int idx = 4;
                 if (isVideo) {
                     long dur = c.getLong(idx++);
                     if (dur > 0) o.put("durationMs", dur);
@@ -179,8 +200,6 @@ public class MediaGalleryPlugin extends Plugin {
                 if (w > 0) o.put("width", w);
                 long h = c.getLong(idx);
                 if (h > 0) o.put("height", h);
-                String thumb = loadThumb(Uri.withAppendedPath(uri, String.valueOf(id)));
-                if (thumb != null) o.put("thumb", thumb);
                 out.add(o);
             }
         } finally {

@@ -2321,7 +2321,7 @@
       return;
     }
     try {
-      const res = await withTimeout(plugin.getMedia({ limit: 60 }), 20000);
+      const res = await withTimeout(plugin.getMedia({ limit: 60 }), 45000);
       if (!galleryOpen) return;
       const items = (res && res.items) || [];
       mediaItems = items;
@@ -2363,11 +2363,14 @@
   }
   async function startCameraStream(withAudio) {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('Camera is not supported on this device.');
+    // Stop the old stream FIRST: many phones refuse a second camera
+    // while the first is still active (this broke flip).
+    stopCameraTracks();
+    mg.video.srcObject = null;
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: !!withAudio,
-      video: { facingMode: { ideal: cameraFacing }, width: { ideal: 1280 }, height: { ideal: 1280 } },
+      video: { facingMode: { ideal: cameraFacing }, width: { ideal: 1280 }, height: { ideal: 720 } },
     });
-    stopCameraTracks();
     cameraStream = stream;
     mg.video.removeAttribute('src');
     mg.video.srcObject = cameraStream;
@@ -2557,10 +2560,18 @@
   mg.sendCamBtn.addEventListener('click', sendCameraPreview);
   mg.flipBtn.addEventListener('click', async () => {
     if (cameraMode !== 'live' && cameraMode !== 'starting') return;
-    cameraFacing = cameraFacing === 'user' ? 'environment' : 'user';
+    if (mg.flipBtn.disabled) return;
+    const prevFacing = cameraFacing;
+    cameraFacing = prevFacing === 'user' ? 'environment' : 'user';
     const hadAudio = !!(cameraStream && cameraStream.getAudioTracks().length);
+    mg.flipBtn.disabled = true;
     try { await startCameraStream(hadAudio); }
-    catch { toast('Could not switch camera.'); }
+    catch {
+      // Put the original camera back so a failed flip never leaves a dead preview.
+      cameraFacing = prevFacing;
+      try { await startCameraStream(hadAudio); } catch { /* ignore */ }
+      toast('Could not switch camera.');
+    } finally { mg.flipBtn.disabled = false; }
   });
   mg.shutterBtn.addEventListener('pointerdown', (e) => {
     if (cameraMode !== 'live') return;
