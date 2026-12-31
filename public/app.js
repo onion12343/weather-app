@@ -983,6 +983,8 @@
   }
   el.messages.addEventListener('pointerup', (e) => endSwipe(true, e));
   el.messages.addEventListener('pointercancel', () => endSwipe(false));
+  window.addEventListener('pointerup', (e) => endSwipe(true, e));
+  window.addEventListener('pointercancel', () => endSwipe(false));
   el.messages.addEventListener('click', (e) => {
     if (Date.now() < suppressClickUntil) {
       e.stopPropagation();
@@ -1503,7 +1505,7 @@
 
   function renderMessages() {
     el.messages.innerHTML = '';
-    const sorted = [...rendered.values()].sort((a, b) => a.id - b.id);
+    const sorted = [...rendered.values()].sort((a, b) => a.msg.id - b.msg.id);
     for (const item of sorted) {
       el.messages.appendChild(messageElement(item.msg, item.text));
     }
@@ -2922,18 +2924,20 @@
       renderMessages();
       if (!cryptoKey || !currentToken) {
         (async () => {
+          try { cryptoKey = await deriveKey(session.room, session.pass); } catch { /* archive load below retries once */ }
           try {
-            cryptoKey = await deriveKey(session.room, session.pass);
-            if (session.token) {
-              currentToken = session.token;
-            } else {
-              await tryRejoin();
-            }
+            if (session.token && !currentToken) currentToken = session.token;
+            if (!currentToken) await tryRejoin();
+          } catch { /* offline: local archive still loads below */ }
+          await loadLocalArchive();
+          if (!rendered.size) {
+            // Nothing decrypted (transient key/vault hiccup): retry the archive once.
+            try { cryptoKey = await deriveKey(session.room, session.pass); } catch { /* ignore */ }
             await loadLocalArchive();
-            renderMessages();
-            startStream();
-            flushPendingShare();
-          } catch { setStatus('Could not connect'); }
+          }
+          renderMessages();
+          startStream();
+          flushPendingShare();
         })();
       } else {
         loadLocalArchive().then(() => { renderMessages(); startStream(); flushPendingShare(); });
