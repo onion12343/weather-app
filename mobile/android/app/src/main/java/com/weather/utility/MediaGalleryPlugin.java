@@ -125,19 +125,19 @@ public class MediaGalleryPlugin extends Plugin {
                 JSArray items = new JSArray();
                 int i = 0;
                 int j = 0;
-                while (items.getArray().length() < limit && (i < images.size() || j < videos.size())) {
+                while (items.length() < limit && (i < images.size() || j < videos.size())) {
                     long di = i < images.size() ? images.get(i).optLong("dateTaken") : Long.MIN_VALUE;
                     long dv = j < videos.size() ? videos.get(j).optLong("dateTaken") : Long.MIN_VALUE;
                     if (di >= dv) {
-                        items.getArray().put(images.get(i));
+                        items.put(images.get(i));
                         i++;
                     } else {
-                        items.getArray().put(videos.get(j));
+                        items.put(videos.get(j));
                         j++;
                     }
                 }
                 JSObject out = new JSObject();
-                out.put("items", items.getArray());
+                out.put("items", items);
                 call.resolve(out);
             } catch (Exception e) {
                 call.reject("media error");
