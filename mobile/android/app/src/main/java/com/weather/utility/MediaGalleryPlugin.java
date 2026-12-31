@@ -32,9 +32,6 @@ public class MediaGalleryPlugin extends Plugin {
     private static final int PERM_REQUEST_CODE = 8741;
     private static final int MAX_ITEM_BYTES = 40 * 1024 * 1024;
 
-    private PluginCall pendingCall = null;
-    private int pendingLimit = 48;
-
     private String[] requiredPermissions() {
         if (Build.VERSION.SDK_INT >= 33) {
             return new String[]{Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO};
@@ -52,36 +49,40 @@ public class MediaGalleryPlugin extends Plugin {
 
     @PluginMethod
     public void getMedia(PluginCall call) {
-        int limit = call.getInt("limit", 48);
+        Integer limitArg = call.getInt("limit");
+        int limit = limitArg == null ? 48 : limitArg.intValue();
         if (limit < 1) limit = 48;
         if (limit > 120) limit = 120;
-        pendingLimit = limit;
         if (getActivity() == null) {
             call.reject("no activity");
             return;
         }
         if (!hasPermissions()) {
-            pendingCall = call;
+            final PluginCall pending = call;
+            final int pendingLimitValue = limit;
             try {
                 getActivity().requestPermissions(requiredPermissions(), PERM_REQUEST_CODE);
             } catch (Exception e) {
-                pendingCall = null;
                 call.reject("permission request failed");
+                return;
             }
+            new Thread(() -> {
+                for (int i = 0; i < 120; i++) {
+                    try {
+                        Thread.sleep(500);
+                    } catch (InterruptedException ignored) {
+                        break;
+                    }
+                    if (hasPermissions()) {
+                        resolveMedia(pending, pendingLimitValue);
+                        return;
+                    }
+                }
+                pending.reject("denied");
+            }).start();
             return;
         }
         resolveMedia(call, limit);
-    }
-
-    public boolean handleRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
-        if (requestCode != PERM_REQUEST_CODE) return false;
-        PluginCall call = pendingCall;
-        pendingCall = null;
-        if (call != null) {
-            if (hasPermissions()) resolveMedia(call, pendingLimit);
-            else call.reject("denied");
-        }
-        return true;
     }
 
     @PluginMethod
@@ -124,19 +125,19 @@ public class MediaGalleryPlugin extends Plugin {
                 JSArray items = new JSArray();
                 int i = 0;
                 int j = 0;
-                while (items.length() < limit && (i < images.size() || j < videos.size())) {
+                while (items.getArray().length() < limit && (i < images.size() || j < videos.size())) {
                     long di = i < images.size() ? images.get(i).optLong("dateTaken") : Long.MIN_VALUE;
                     long dv = j < videos.size() ? videos.get(j).optLong("dateTaken") : Long.MIN_VALUE;
                     if (di >= dv) {
-                        items.put(images.get(i));
+                        items.getArray().put(images.get(i));
                         i++;
                     } else {
-                        items.put(videos.get(j));
+                        items.getArray().put(videos.get(j));
                         j++;
                     }
                 }
                 JSObject out = new JSObject();
-                out.put("items", items);
+                out.put("items", items.getArray());
                 call.resolve(out);
             } catch (Exception e) {
                 call.reject("media error");
