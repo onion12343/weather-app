@@ -446,12 +446,12 @@ button { cursor: pointer; border: 0; background: none; }
   .camera-shutter, .camera-shutter span { transition: none; }
 }
 /* ---------- Tray text buttons: small pills (specificity beats emoji rules) ---------- */
-.react-tray button.react-copy { font-size: 11px; font-weight: 700; line-height: 1.2; padding: 4px 9px; margin-left: 5px; border: 0; border-radius: 999px; background: var(--key-op); color: var(--accent); }
+.react-tray button.react-copy, .react-tray button.react-download { font-size: 11px; font-weight: 700; line-height: 1.2; padding: 4px 9px; margin-left: 5px; border: 0; border-radius: 999px; background: var(--key-op); color: var(--accent); }
 .react-tray button.react-unsend { font-size: 11px; font-weight: 700; line-height: 1.2; padding: 4px 9px; margin-left: 5px; border: 0; border-radius: 999px; background: rgba(220,38,38,.14); color: #dc2626; }
-.react-tray button.react-copy:active, .react-tray button.react-unsend:active { transform: scale(.92); }
+.react-tray button.react-copy:active, .react-tray button.react-unsend:active, .react-tray button.react-download:active { transform: scale(.92); }
 @media (max-width: 430px) {
   .react-tray button[data-emoji] { font-size: 18px; padding: 1px 1px; }
-  .react-tray button.react-copy, .react-tray button.react-unsend { font-size: 11px; padding: 4px 8px; margin-left: 4px; }
+  .react-tray button.react-copy, .react-tray button.react-unsend, .react-tray button.react-download { font-size: 11px; padding: 4px 8px; margin-left: 4px; }
 }
 @media (max-width: 360px) {
   .react-tray button[data-emoji] { font-size: 17px; }

@@ -11,6 +11,7 @@ import android.media.AudioManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
@@ -40,13 +41,13 @@ public class CallAudioPlugin extends Plugin {
     @PluginMethod
     public void setCallAudioMode(PluginCall call) {
         AudioManager am = audioManager();
-        if (am == null) { call.resolve(); return; }
+        if (am == null) { call.resolve(btObject(false)); return; }
         Boolean enabled = call.getBoolean("enabled");
         if (enabled != null && enabled) {
             enableCallAudio(call, am);
         } else {
             disableCallAudio(am);
-            call.resolve();
+            call.resolve(btObject(false));
         }
     }
 
@@ -68,7 +69,7 @@ public class CallAudioPlugin extends Plugin {
         try { am.setMode(AudioManager.MODE_IN_COMMUNICATION); } catch (Exception ignored) {
         }
         boolean scoWanted = applyBluetoothSco(am);
-        if (!scoWanted) { call.resolve(); return; }
+        if (!scoWanted) { call.resolve(btObject(false)); return; }
         pendingScoCall = call;
         unregisterScoReceiver();
         scoReceiver = new BroadcastReceiver() {
@@ -123,6 +124,12 @@ public class CallAudioPlugin extends Plugin {
         return wanted;
     }
 
+    private JSObject btObject(boolean on) {
+        JSObject o = new JSObject();
+        o.put("bluetooth", on);
+        return o;
+    }
+
     private void finishScoWait() {
         unregisterScoReceiver();
         if (scoTimeout != null) {
@@ -132,7 +139,7 @@ public class CallAudioPlugin extends Plugin {
         if (pendingScoCall != null) {
             PluginCall c = pendingScoCall;
             pendingScoCall = null;
-            c.resolve();
+            c.resolve(btObject(true));
         }
     }
 
@@ -156,7 +163,7 @@ public class CallAudioPlugin extends Plugin {
         if (pendingScoCall != null) {
             PluginCall c = pendingScoCall;
             pendingScoCall = null;
-            c.resolve();
+            c.resolve(btObject(false));
         }
         if (Build.VERSION.SDK_INT >= 31) {
             try { am.clearCommunicationDevice(); } catch (Exception ignored) {

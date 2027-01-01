@@ -18,6 +18,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(ShareBridgePlugin.class);
         registerPlugin(MediaGalleryPlugin.class);
         registerPlugin(CallAudioPlugin.class);
+        registerPlugin(MediaSavePlugin.class);
         super.onCreate(savedInstanceState);
         publishShareTargets();
     }

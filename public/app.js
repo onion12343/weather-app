@@ -686,6 +686,7 @@
   let outboxLastTry = 0;
   const OUTBOX_MAX_CHARS = 8000000;
   function enqueueOutbox(text, kind) {
+    if (kind === 'image') return false; // media payloads are far too large to queue; callers toast instead
     const len = (text || '').length;
     const queued = outbox.reduce((n, e) => n + e.text.length, 0);
     if (outbox.length >= 20 || queued + len > OUTBOX_MAX_CHARS) {
@@ -721,7 +722,10 @@
       clearReply();
     }
     if (!navigator.onLine) {
-      if (!quiet && !fromQueue && enqueueOutbox(text, kind)) toast('No connection — will send when reconnected.');
+      if (!quiet && !fromQueue) {
+        if (kind === 'image') toast('No connection — media not sent. Reconnect and try again.');
+        else if (enqueueOutbox(text, kind)) toast('No connection — will send when reconnected.');
+      }
       return false;
     }
     try {
@@ -741,7 +745,9 @@
           return sendMessage(text, kind, quiet, { fromQueue, retried: true });
         }
         if (!quiet && !fromQueue) {
-          if (enqueueOutbox(text, kind)) {
+          if (kind === 'image') {
+            toast('Could not send media — please try again.');
+          } else if (enqueueOutbox(text, kind)) {
             toast(rejoined ? 'Reconnected — sending queued messages.' : 'Not connected — will send when reconnected.');
             if (rejoined) flushOutbox();
           }
@@ -749,7 +755,10 @@
           flushOutbox();
         }
       } else if (!err.status) {
-        if (!quiet && !fromQueue && enqueueOutbox(text, kind)) toast('No connection — will send when reconnected.');
+        if (!quiet && !fromQueue) {
+          if (kind === 'image') toast('Could not send media — check your connection and try again.');
+          else if (enqueueOutbox(text, kind)) toast('No connection — will send when reconnected.');
+        }
       } else if (!quiet) {
         toast(err.message || 'Message not sent.');
       }
@@ -1260,34 +1269,40 @@
     const body = splitReplyText(item.text).body;
     return (typeof body === 'string' && body.startsWith('data:')) ? body : '';
   }
-  function downloadMediaSrc(src) {
+  async function downloadMediaSrc(src) {
     if (!src || !src.startsWith('data:')) return;
     try {
       const comma = src.indexOf(',');
       const header = src.slice(0, comma);
       const mime = (header.match(/^data:([^;]+)/) || [])[1] || 'application/octet-stream';
-      const bytes = base64ToBytes(src.slice(comma + 1));
+      const base64 = src.slice(comma + 1);
+      const ext = mime.startsWith('video/') ? (mime.includes('webm') ? 'webm' : 'mp4') : (mime.includes('png') ? 'png' : mime.includes('webp') ? 'webp' : 'jpg');
+      const name = (mime.startsWith('video/') ? 'video' : 'photo') + '.' + ext;
+      // Native app: save through the MediaSave plugin into the device gallery.
+      // (Anchor downloads silently no-op inside an Android WebView.)
+      const cap = window.Capacitor;
+      let plugin = cap && cap.Plugins && cap.Plugins.MediaSave;
+      if (!plugin && cap && typeof cap.registerPlugin === 'function') {
+        try { plugin = cap.registerPlugin('MediaSave'); } catch { plugin = null; }
+      }
+      if (plugin && typeof plugin.saveMedia === 'function') {
+        await plugin.saveMedia({ base64, mime, name });
+        toast('Saved to gallery');
+        return;
+      }
+      const bytes = base64ToBytes(base64);
       const blob = new Blob([bytes], { type: mime });
       const url = URL.createObjectURL(blob);
-      const ext = mime.startsWith('video/') ? (mime.includes('webm') ? 'webm' : 'mp4') : (mime.includes('png') ? 'png' : mime.includes('webp') ? 'webp' : 'jpg');
       const a = document.createElement('a');
       a.href = url;
-      a.download = (mime.startsWith('video/') ? 'video' : 'photo') + '.' + ext;
+      a.download = name;
       document.body.appendChild(a);
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 4000);
       toast('Downloaded');
     } catch {
-      try {
-        const a = document.createElement('a');
-        a.href = src;
-        a.download = src.startsWith('data:video') ? 'video.mp4' : 'photo.jpg';
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        toast('Downloaded');
-      } catch { toast('Download failed'); }
+      toast('Download failed');
     }
   }
 
@@ -2057,8 +2072,9 @@
       }
       if (!plugin || !plugin.setCallAudioMode) return;
       const p = plugin.setCallAudioMode({ enabled: !!on });
-      if (p && p.then) await Promise.race([p, new Promise((r) => setTimeout(r, on ? 2500 : 800))]);
-    } catch { /* native audio routing is best-effort */ }
+      if (p && p.then) return await Promise.race([p, new Promise((r) => setTimeout(() => r(null), on ? 2500 : 800))]);
+      return null;
+    } catch { return null; /* native audio routing is best-effort */ }
   }
   let wakeLockObj = null;
   async function acquireWakeLock() {
@@ -2386,7 +2402,11 @@
       return;
     }
     try {
-      await setNativeCallAudio(true);
+      const audioInfo = await setNativeCallAudio(true);
+      // Call-audio mode is only useful with a live Bluetooth SCO device
+      // (earbuds). With none present it can leave the mic routed to a dead
+      // path and the recording comes out unplayable - restore normal mode.
+      if (!audioInfo || !audioInfo.bluetooth) await setNativeCallAudio(false);
       recStream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
       });
@@ -2420,6 +2440,19 @@
     try { recRecorder.stop(); } catch { cleanupRecording(); }
   }
 
+  async function blobPlayable(blob) {
+    try {
+      if (!blob || !blob.size) return false;
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return true;
+      const buf = await blob.arrayBuffer();
+      const ctx = new Ctx();
+      try { await ctx.decodeAudioData(buf); return true; }
+      catch { return false; }
+      finally { try { await ctx.close(); } catch { /* ignore */ } }
+    } catch { return false; }
+  }
+
   async function finishRecording() {
     const send = !!(recRecorder && recRecorder._recSend);
     const mime = (recRecorder && recRecorder.mimeType) || 'audio/mp4';
@@ -2429,6 +2462,10 @@
     try {
       const blob = new Blob(chunks, { type: mime });
       if (blob.size > 8 * 1024 * 1024) { toast('Voice memo too large.'); return; }
+      if (!(await blobPlayable(blob))) {
+        toast('That recording came out empty — check your mic/earbuds and tap the mic to try again.');
+        return;
+      }
       const dataUrl = await readFileAsDataUrl(blob);
       await sendMessage(dataUrl, 'image');
       if (chatOpen) toast('Voice memo sent.');
@@ -2498,7 +2535,7 @@
     if (!file) return;
     try {
       if (file.type.startsWith('video/')) {
-        if (file.size > SHARE_MAX_BYTES) { toast('Video too large (max 15 MB).'); return; }
+        if (file.size > SHARE_MAX_BYTES) { toast('Video too large (max 25 MB).'); return; }
         toast('Sending video…');
         const dataUrl = await readFileAsDataUrl(file);
         await sendMessage(dataUrl, 'image');
@@ -2765,7 +2802,7 @@
         const mime = res.mime || item.mime || (item.kind === 'video' ? 'video/mp4' : 'image/jpeg');
         const bytes = base64ToBytes(res.base64);
         if (item.kind === 'video') {
-          if (bytes.length > SHARE_MAX_BYTES) { toast('Skipped a video over 15 MB.'); continue; }
+          if (bytes.length > SHARE_MAX_BYTES) { toast('Skipped a video over 25 MB.'); continue; }
           const dataUrl = await readFileAsDataUrl(new Blob([bytes], { type: mime }));
           await sendMessage(dataUrl, 'image');
         } else {
@@ -2812,7 +2849,7 @@
       selectedMedia = { item, mime, bytes };
       if (item.kind === 'video') {
         if (bytes.length > SHARE_MAX_BYTES) {
-          toast('Video too large (max 15 MB).');
+          toast('Video too large (max 25 MB).');
           selectedMedia = null;
           mg.previewBar.classList.add('hidden');
           btn.classList.remove('selected');
@@ -3097,7 +3134,7 @@
     closeCamera();
     try {
       if (blob) {
-        if (blob.size > SHARE_MAX_BYTES) { toast('Video too large (max 15 MB).'); return; }
+        if (blob.size > SHARE_MAX_BYTES) { toast('Video too large (max 25 MB).'); return; }
         toast('Sending video…');
         const dataUrl = await readFileAsDataUrl(blob);
         await sendMessage(dataUrl, 'image');
@@ -3188,7 +3225,7 @@
   // A shared photo/video travels as an 'image' kind message whose decrypted
   // text is a data URL; the renderer turns data:video URLs into a player.
   // ---------------------------------------------------------------------------
-  const SHARE_MAX_BYTES = 15 * 1024 * 1024;
+  const SHARE_MAX_BYTES = 25 * 1024 * 1024;
   let pendingShare = null;
 
   function shareBridgePlugin() {
@@ -3227,7 +3264,7 @@
   function handleShared(payload) {
     if (!payload || !payload.kind) return;
     if (payload.kind === 'toolarge') {
-      if (chatOpen) toast('Shared video too large (max 15 MB).');
+      if (chatOpen) toast('Shared video too large (max 25 MB).');
       return;
     }
     // Android re-delivers the original share intent when the app/process is
