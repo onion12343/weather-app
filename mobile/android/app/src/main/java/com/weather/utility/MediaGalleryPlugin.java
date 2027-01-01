@@ -55,7 +55,9 @@ public class MediaGalleryPlugin extends Plugin {
         Integer limitArg = call.getInt("limit");
         int limit = limitArg == null ? 48 : limitArg.intValue();
         if (limit < 1) limit = 48;
-        if (limit > 120) limit = 120;
+        if (limit > 300) limit = 300;
+        Integer offsetArg = call.getInt("offset");
+        int offset = (offsetArg == null || offsetArg.intValue() < 0) ? 0 : offsetArg.intValue();
         if (getActivity() == null) {
             call.reject("no activity");
             return;
@@ -63,6 +65,7 @@ public class MediaGalleryPlugin extends Plugin {
         if (!hasPermissions()) {
             final PluginCall pending = call;
             final int pendingLimitValue = limit;
+            final int pendingOffsetValue = offset;
             try {
                 getActivity().runOnUiThread(() -> getActivity().requestPermissions(requiredPermissions(), PERM_REQUEST_CODE));
             } catch (Exception e) {
@@ -77,7 +80,7 @@ public class MediaGalleryPlugin extends Plugin {
                         break;
                     }
                     if (hasPermissions()) {
-                        resolveMedia(pending, pendingLimitValue);
+                        resolveMedia(pending, pendingLimitValue, pendingOffsetValue);
                         return;
                     }
                 }
@@ -85,7 +88,7 @@ public class MediaGalleryPlugin extends Plugin {
             }).start();
             return;
         }
-        resolveMedia(call, limit);
+        resolveMedia(call, limit, offset);
     }
 
     @PluginMethod
@@ -142,24 +145,27 @@ public class MediaGalleryPlugin extends Plugin {
         }).start();
     }
 
-    private void resolveMedia(final PluginCall call, final int limit) {
+    private void resolveMedia(final PluginCall call, final int limit, final int offset) {
         new Thread(() -> {
             try {
+                int want = offset + limit;
                 List<JSObject> images = new ArrayList<>();
                 List<JSObject> videos = new ArrayList<>();
                 try {
-                    images = collect(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "image", limit);
+                    images = collect(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "image", want);
                 } catch (Exception ignored) {
                     // One media type failing must not kill the whole gallery.
                 }
                 try {
-                    videos = collect(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, "video", limit);
+                    videos = collect(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, "video", want);
                 } catch (Exception ignored) {
                 }
+                int total = countMedia(MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
+                          + countMedia(MediaStore.Video.Media.EXTERNAL_CONTENT_URI);
                 List<JSObject> merged = new ArrayList<>();
                 int i = 0;
                 int j = 0;
-                while (merged.size() < limit && (i < images.size() || j < videos.size())) {
+                while (merged.size() < want && (i < images.size() || j < videos.size())) {
                     long di = i < images.size() ? images.get(i).optLong("dateTaken") : Long.MIN_VALUE;
                     long dv = j < videos.size() ? videos.get(j).optLong("dateTaken") : Long.MIN_VALUE;
                     if (di >= dv) {
@@ -172,14 +178,30 @@ public class MediaGalleryPlugin extends Plugin {
                 }
                 // Thumbnails load lazily per-item via getMediaThumb (fast open).
                 JSArray items = new JSArray();
-                for (JSObject o : merged) items.put(o);
+                for (int k = offset; k < merged.size() && k < offset + limit; k++) {
+                    items.put(merged.get(k));
+                }
                 JSObject out = new JSObject();
                 out.put("items", items);
+                out.put("total", total);
+                out.put("offset", offset);
                 call.resolve(out);
             } catch (Exception e) {
                 call.reject("media error");
             }
         }).start();
+    }
+
+    private int countMedia(Uri uri) {
+        Cursor c = null;
+        try {
+            c = getContext().getContentResolver().query(uri, new String[]{MediaStore.MediaColumns._ID}, null, null, null);
+            return c == null ? 0 : c.getCount();
+        } catch (Exception e) {
+            return 0;
+        } finally {
+            if (c != null) c.close();
+        }
     }
 
     private List<JSObject> collect(Uri uri, String kind, int limit) throws Exception {

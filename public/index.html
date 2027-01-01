@@ -170,6 +170,10 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
       </div>
+      <button type="button" id="scrollDownBtn" class="scroll-down-btn hidden" aria-label="Scroll to latest messages">
+        <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M12 16.5 4.5 9l1.8-1.8L12 12.9l5.7-5.7L19.5 9z" fill="currentColor"/></svg>
+        <span id="scrollDownCount" class="scroll-down-count hidden"></span>
+      </button>
       <form id="composer" class="composer" autocomplete="off">
         <button type="button" id="attachBtn" class="attach-btn" aria-label="Attach photo">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l9.2-9.2a3.4 3.4 0 0 1 4.8 4.8l-9.2 9.2a1.8 1.8 0 0 1-2.5-2.5l8.5-8.5"/></svg>
@@ -209,6 +213,7 @@
       <button type="button" data-emoji="👏">👏</button>
       <button type="button" data-emoji="🔥">🔥</button>
       <button type="button" class="react-copy" aria-label="Copy message">Copy</button>
+      <button type="button" class="react-download" aria-label="Download media">Download</button>
       <button type="button" class="react-unsend" aria-label="Unsend message">Unsend</button>
     </div>
 
@@ -232,6 +237,7 @@
 
     <div id="lightbox" class="lightbox hidden">
       <button type="button" id="closeLightbox" class="lightbox-close" aria-label="Close">×</button>
+      <button type="button" id="lightboxDownload" class="lightbox-download" aria-label="Download photo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-4.5-4.5M12 15l4.5-4.5M4 20h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       <img id="lightboxImg" alt="">
     </div>
     <div id="videoPlayer" class="video-player-overlay hidden">
@@ -255,11 +261,17 @@
         <div class="sheet-head">
           <span>Gallery</span>
           <div class="media-head-actions">
+            <button type="button" id="mediaMultiBtn" class="text-btn" aria-pressed="false">Select</button>
             <button type="button" id="mediaCameraBtn" class="text-btn" aria-label="Open camera"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg></button>
             <button type="button" id="closeMedia" class="text-btn">Done</button>
           </div>
         </div>
         <div id="mediaStatus" class="media-status">Loading gallery…</div>
+        <div id="mediaFilters" class="media-filters">
+          <button type="button" data-filter="all" class="active">All</button>
+          <button type="button" data-filter="image">Photos</button>
+          <button type="button" data-filter="video">Videos</button>
+        </div>
         <div id="mediaGrid" class="media-grid"></div>
         <div id="mediaEmpty" class="media-empty hidden">
           <p>No photos or videos found.</p>
@@ -300,6 +312,7 @@
         <div class="sheet-head"><span>Options</span><button type="button" id="closeOptions" class="text-btn">Done</button></div>
         <div class="sheet-body">
           <div class="room-badge">Room <strong id="sheetRoom">—</strong></div>
+          <div id="appVersion" class="room-badge">Version —</div>
           <div class="field-label">Friend code (yours — permanent)</div>
           <div id="optFriendCode" class="friend-code">Not created yet</div>
           <button type="button" id="optCopyFriendBtn" class="secondary-btn" disabled>Copy friend code</button>
