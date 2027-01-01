@@ -108,6 +108,7 @@
         <div class="chat-title">Messages</div>
         <div id="chatStatus" class="chat-status">Not connected</div>
       </div>
+            <button type="button" id="chatSearchBtn" class="chat-icon-btn" aria-label="Search messages"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="m20 20-3.8-3.8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
       <button type="button" id="voiceCallBtn" class="chat-icon-btn" aria-label="Voice call"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></svg></button>
       <button type="button" id="videoCallBtn" class="chat-icon-btn" aria-label="Video call"><svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg></button>
       <button type="button" id="chatMenuBtn" class="chat-icon-btn" aria-label="Options">
@@ -160,6 +161,12 @@
         <span class="typing-dots"><i></i><i></i><i></i></span>
         <span id="typingWho">Typing</span>
       </div>
+            <div id="chatSearchBar" class="chat-search-bar hidden">
+        <input id="chatSearchInput" type="search" autocomplete="off" placeholder="Search messages" aria-label="Search messages">
+        <span id="chatSearchCount" class="chat-search-count"></span>
+        <button type="button" id="chatSearchClose" class="chat-search-close" aria-label="Close search">×</button>
+      </div>
+      <div id="chatSearchResults" class="chat-search-results hidden"></div>
       <div id="messages" class="messages"></div>
       <div id="replyBar" class="reply-bar hidden">
         <div class="reply-info">

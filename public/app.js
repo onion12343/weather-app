@@ -91,7 +91,7 @@
   };
 
   function savePrefs() { writeJson(PREFS_KEY, prefs); }
-  const APP_VERSION = '2026.12.31-final';
+  const APP_VERSION = '2027.01.01-push';
   if (el.appVersion) el.appVersion.textContent = 'Version ' + APP_VERSION;
   function saveSession() { writeJson(SESSION_KEY, session); }
   let toastTimer = null;
@@ -440,7 +440,7 @@
   document.addEventListener('visibilitychange', () => { if (!document.hidden) fetchWeather(); });
   document.addEventListener('keydown', (e) => {
     if (chatOpen) {
-      if (e.key === 'Escape') { if (vpOpen()) closeVideoPlayer(); else if (cameraOpen) closeCamera(); else if (galleryOpen) closeMediaSheet(); else if (!el.optionsSheet.classList.contains('hidden')) closeOptions(); else lockChat(); }
+      if (e.key === 'Escape') { if (vpOpen()) closeVideoPlayer(); else if (cameraOpen) closeCamera(); else if (galleryOpen) closeMediaSheet(); else if (!el.optionsSheet.classList.contains('hidden')) closeOptions(); else if (chatSearchOpen) closeChatSearch(); else lockChat(); }
       return;
     }
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
@@ -730,9 +730,11 @@
     }
     try {
       const payload = await encryptText(text, cryptoKey);
+      const ctl = String.fromCharCode(1);
+      const isControl = kind === 'signal' || text.indexOf(ctl + 'TYPING:') === 0 || text.indexOf(ctl + 'REACT:') === 0 || text.indexOf(ctl + 'UNSEND:') === 0;
       const data = await api('/api/messages', {
         method: 'POST',
-        body: JSON.stringify({ sender: session.name, deviceId, kind: kind || 'text', iv: payload.iv, ct: payload.ct })
+        body: JSON.stringify({ sender: session.name, deviceId, kind: kind || 'text', iv: payload.iv, ct: payload.ct, meta: isControl ? 'skip-push' : 'text' })
       });
       await ingest([data.message]);
       lastSendAt = Date.now();
@@ -1777,6 +1779,7 @@
         const freshWrap = el.messages.querySelector('.msg[data-msg-id="' + newestId + '"]');
         if (freshWrap) freshWrap.classList.add('fresh');
       }
+      if (chatSearchOpen) runChatSearch();
     }
   }
 
@@ -1835,7 +1838,7 @@
     fetchMessages();
     try {
       const wsBase = (apiBase || location.origin).replace(/^http/, 'ws');
-      const ws = new WebSocket(wsBase + '/api/ws?token=' + encodeURIComponent(currentToken));
+      const ws = new WebSocket(wsBase + '/api/ws?token=' + encodeURIComponent(currentToken) + '&device=' + encodeURIComponent(deviceId));
       socket = ws;
       ws.onopen = () => {
         if (socket !== ws) return;
@@ -1898,6 +1901,7 @@
   function enterRoomView() {
     el.gate.classList.add('hidden');
     el.room.classList.remove('hidden');
+    registerForPush(false);
     el.sheetRoom.textContent = session.room;
     el.renameInput.value = session.name;
     setStatus('Connected');
@@ -3549,6 +3553,7 @@
     discardRecording();
     clearReply();
     hideTyping();
+    closeChatSearch();
     closeVideoPlayer();
     if (cameraOpen) closeCamera();
     if (galleryOpen) closeMediaSheet();
@@ -3602,6 +3607,170 @@
     el.optionsSheet.classList.remove('hidden');
   }
   el.chatMenuBtn.addEventListener('click', openOptions);
+
+  // ---------------------------------------------------------------------------
+  // Real push notifications (FCM via Capacitor PushNotifications).
+  // The relay stores device tokens per room and sends a disguised
+  // notification when a message arrives for a device that is not connected.
+  // Without google-services.json / Worker FCM secrets this no-ops safely.
+  // ---------------------------------------------------------------------------
+  function pushPlugin() {
+    const cap = window.Capacitor;
+    if (!cap) return null;
+    if (cap.Plugins && cap.Plugins.PushNotifications) return cap.Plugins.PushNotifications;
+    if (typeof cap.registerPlugin === 'function') {
+      try { return cap.registerPlugin('PushNotifications'); } catch { return null; }
+    }
+    return null;
+  }
+  let pushInitDone = false;
+  let pushTokenValue = '';
+  function pushEnabled() { return prefs.alerts && prefs.weatherNotify; }
+  async function reportPushToken(tok) {
+    if (!tok || !currentToken) return;
+    pushTokenValue = tok;
+    try { localStorage.setItem('weather_push_token_v1', tok); } catch { /* ignore */ }
+    try { await api('/api/push/register', { method: 'POST', body: JSON.stringify({ token: tok, deviceId }) }); } catch { /* relay without push support */ }
+  }
+  async function unregisterPush() {
+    const plugin = pushPlugin();
+    let tok = pushTokenValue;
+    if (!tok) { try { tok = localStorage.getItem('weather_push_token_v1') || ''; } catch { tok = ''; } }
+    if (tok && currentToken) { try { await api('/api/push/unregister', { method: 'POST', body: JSON.stringify({ token: tok }) }); } catch { /* ignore */ } }
+    if (plugin && typeof plugin.unregister === 'function') { try { await plugin.unregister(); } catch { /* ignore */ } }
+  }
+  async function registerForPush(force) {
+    if (!NATIVE_APP || !pushEnabled()) return;
+    const plugin = pushPlugin();
+    if (!plugin || typeof plugin.register !== 'function') return;
+    try {
+      const ln = localNotificationPlugin();
+      if (ln) ensureNotifyChannel(ln); // so FCM can post to 'weather-alerts'
+    } catch { /* ignore */ }
+    if (!pushInitDone && typeof plugin.addListener === 'function') {
+      pushInitDone = true;
+      try { plugin.addListener('registration', (tok) => { reportPushToken(tok && tok.value); }); } catch { /* ignore */ }
+      try { plugin.addListener('registrationError', () => { /* no google-services.json yet */ }); } catch { /* ignore */ }
+      try {
+        plugin.addListener('pushNotificationReceived', (n) => {
+          const mid = Number(n && n.data && n.data.msgId);
+          if (mid && rendered.has(mid)) return; // already shown via WS/poll
+          if (chatOpen) fetchMessages();
+        });
+      } catch { /* ignore */ }
+      try {
+        plugin.addListener('pushNotificationActionPerformed', () => {
+          if (chatOpen) { fetchMessages(); renderMessages(true); }
+        });
+      } catch { /* ignore */ }
+    }
+    try {
+      if (typeof plugin.checkPermissions === 'function') {
+        let st = await plugin.checkPermissions();
+        if (!st || st.receive !== 'granted') {
+          if (!force) return;
+          if (typeof plugin.requestPermissions === 'function') st = await plugin.requestPermissions();
+        }
+        if (!st || st.receive !== 'granted') return;
+      }
+      await plugin.register();
+    } catch { /* registration needs Firebase config; safe no-op */ }
+  }
+
+  // ---------------------------------------------------------------------------
+  // In-chat search over decrypted messages (the rendered map).
+  // ---------------------------------------------------------------------------
+  const chatSearchEls = {
+    btn: $('chatSearchBtn'), bar: $('chatSearchBar'), input: $('chatSearchInput'),
+    count: $('chatSearchCount'), close: $('chatSearchClose'), results: $('chatSearchResults')
+  };
+  let chatSearchOpen = false;
+  function searchCleanText(item) {
+    let t = String(item.text || '');
+    if (t.startsWith('data:image/')) return 'Photo';
+    if (t.startsWith('data:video/') || t.startsWith('data:application/')) return 'Video';
+    if (t.startsWith('data:audio/')) return 'Voice memo';
+    if (t.charCodeAt(0) === 1 && t.indexOf('REPLY:') === 1) {
+      const nl = t.indexOf('\n');
+      if (nl >= 0) t = t.slice(nl + 1);
+    }
+    return t;
+  }
+  function runChatSearch() {
+    if (!chatSearchOpen || !chatSearchEls.input) return;
+    const q = chatSearchEls.input.value.trim().toLowerCase();
+    const box = chatSearchEls.results;
+    box.innerHTML = '';
+    if (!q) { chatSearchEls.count.textContent = ''; box.classList.add('hidden'); return; }
+    const hits = [];
+    const sorted = [...rendered.values()].sort((a, b) => b.msg.id - a.msg.id);
+    for (const item of sorted) {
+      const clean = searchCleanText(item);
+      const idx = clean.toLowerCase().indexOf(q);
+      if (idx >= 0) hits.push({ item, idx, clean });
+      if (hits.length >= 50) break;
+    }
+    chatSearchEls.count.textContent = hits.length ? String(hits.length) + (hits.length >= 50 ? '+' : '') : '0';
+    if (!hits.length) {
+      const d = document.createElement('div');
+      d.className = 'chat-search-empty';
+      d.textContent = 'No matches';
+      box.appendChild(d);
+      box.classList.remove('hidden');
+      return;
+    }
+    for (const h of hits) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'chat-search-item';
+      const who = document.createElement('span');
+      who.className = 'chat-search-who';
+      who.textContent = h.item.msg.sender || '';
+      const sn = document.createElement('span');
+      sn.className = 'chat-search-snip';
+      const full = h.clean.replace(/\s+/g, ' ');
+      const s = Math.max(0, h.idx - 30);
+      sn.textContent = (s > 0 ? '…' : '') + full.slice(s, h.idx + q.length + 40);
+      b.append(who, sn);
+      b.addEventListener('click', () => jumpToMessage(h.item.msg.id));
+      box.appendChild(b);
+    }
+    box.classList.remove('hidden');
+  }
+  function jumpToMessage(id) {
+    closeChatSearch();
+    const elx = el.messages.querySelector('.msg[data-msg-id="' + id + '"]');
+    if (!elx) return;
+    elx.scrollIntoView({ block: 'center' });
+    elx.classList.add('search-hit');
+    setTimeout(() => elx.classList.remove('search-hit'), 1800);
+  }
+  function openChatSearch() {
+    chatSearchOpen = true;
+    chatSearchEls.bar.classList.remove('hidden');
+    chatSearchEls.input.focus();
+    runChatSearch();
+  }
+  function closeChatSearch() {
+    chatSearchOpen = false;
+    if (chatSearchEls.bar) chatSearchEls.bar.classList.add('hidden');
+    if (chatSearchEls.results) chatSearchEls.results.classList.add('hidden');
+    if (chatSearchEls.input) chatSearchEls.input.value = '';
+    if (chatSearchEls.count) chatSearchEls.count.textContent = '';
+  }
+  if (chatSearchEls.btn) chatSearchEls.btn.addEventListener('click', () => (chatSearchOpen ? closeChatSearch() : openChatSearch()));
+  if (chatSearchEls.close) chatSearchEls.close.addEventListener('click', closeChatSearch);
+  if (chatSearchEls.input) {
+    chatSearchEls.input.addEventListener('input', runChatSearch);
+    chatSearchEls.input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const first = chatSearchEls.results.querySelector('.chat-search-item');
+        if (first) first.click();
+      }
+    });
+  }
+
   el.closeOptions.addEventListener('click', closeOptions);
   el.optionsSheet.addEventListener('click', (e) => { if (e.target === el.optionsSheet) closeOptions(); });
   document.querySelectorAll('.pattern-picker button').forEach((btn) => {
@@ -3626,8 +3795,8 @@
   });
   el.setAutoCover.addEventListener('change', () => { prefs.autoCover = el.setAutoCover.checked; savePrefs(); });
   el.setIdle.addEventListener('change', () => { prefs.idleSec = Number(el.setIdle.value); savePrefs(); resetIdleTimer(); });
-  el.enableAlerts.addEventListener('click', () => requestAlertPermission(false));
-  el.setWeatherNotify.addEventListener('change', () => { prefs.weatherNotify = el.setWeatherNotify.checked; savePrefs(); });
+  el.enableAlerts.addEventListener('click', async () => { await requestAlertPermission(false); registerForPush(true); });
+  el.setWeatherNotify.addEventListener('change', () => { prefs.weatherNotify = el.setWeatherNotify.checked; savePrefs(); if (el.setWeatherNotify.checked) registerForPush(true); else unregisterPush(); });
   el.testAlert.addEventListener('click', async () => { const okPerm = await requestAlertPermission(true); if (okPerm) { showWeatherAlert(Date.now() % 997); toast('Test weather alert sent'); } });
   el.setKeepDays.addEventListener('change', () => { prefs.keepDays = Number(el.setKeepDays.value); savePrefs(); });
   el.pruneBtn.addEventListener('click', async () => {
