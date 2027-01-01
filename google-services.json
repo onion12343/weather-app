@@ -7,6 +7,25 @@
   "client": [
     {
       "client_info": {
+        "mobilesdk_app_id": "1:158462051456:android:888a36fa517b1fe4945265",
+        "android_client_info": {
+          "package_name": "com.ryka.messages"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCjsO_lvsyh24ao3qnV3AhilNhh6wu3g00"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
         "mobilesdk_app_id": "1:158462051456:android:650fc9d2bd8b3246945265",
         "android_client_info": {
           "package_name": "com.weather.utility"
