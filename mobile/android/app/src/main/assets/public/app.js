@@ -91,7 +91,7 @@
   };
 
   function savePrefs() { writeJson(PREFS_KEY, prefs); }
-  const APP_VERSION = '2027.01.01-push';
+  const APP_VERSION = '2027.01.01-clean';
   if (el.appVersion) el.appVersion.textContent = 'Version ' + APP_VERSION;
   function saveSession() { writeJson(SESSION_KEY, session); }
   let toastTimer = null;
@@ -730,11 +730,9 @@
     }
     try {
       const payload = await encryptText(text, cryptoKey);
-      const ctl = String.fromCharCode(1);
-      const isControl = kind === 'signal' || text.indexOf(ctl + 'TYPING:') === 0 || text.indexOf(ctl + 'REACT:') === 0 || text.indexOf(ctl + 'UNSEND:') === 0;
       const data = await api('/api/messages', {
         method: 'POST',
-        body: JSON.stringify({ sender: session.name, deviceId, kind: kind || 'text', iv: payload.iv, ct: payload.ct, meta: isControl ? 'skip-push' : 'text' })
+        body: JSON.stringify({ sender: session.name, deviceId, kind: kind || 'text', iv: payload.iv, ct: payload.ct })
       });
       await ingest([data.message]);
       lastSendAt = Date.now();
@@ -1838,7 +1836,7 @@
     fetchMessages();
     try {
       const wsBase = (apiBase || location.origin).replace(/^http/, 'ws');
-      const ws = new WebSocket(wsBase + '/api/ws?token=' + encodeURIComponent(currentToken) + '&device=' + encodeURIComponent(deviceId));
+      const ws = new WebSocket(wsBase + '/api/ws?token=' + encodeURIComponent(currentToken));
       socket = ws;
       ws.onopen = () => {
         if (socket !== ws) return;
@@ -1901,7 +1899,6 @@
   function enterRoomView() {
     el.gate.classList.add('hidden');
     el.room.classList.remove('hidden');
-    registerForPush(false);
     el.sheetRoom.textContent = session.room;
     el.renameInput.value = session.name;
     setStatus('Connected');
@@ -3609,75 +3606,6 @@
   el.chatMenuBtn.addEventListener('click', openOptions);
 
   // ---------------------------------------------------------------------------
-  // Real push notifications (FCM via Capacitor PushNotifications).
-  // The relay stores device tokens per room and sends a disguised
-  // notification when a message arrives for a device that is not connected.
-  // Without google-services.json / Worker FCM secrets this no-ops safely.
-  // ---------------------------------------------------------------------------
-  function pushPlugin() {
-    const cap = window.Capacitor;
-    if (!cap) return null;
-    if (cap.Plugins && cap.Plugins.PushNotifications) return cap.Plugins.PushNotifications;
-    if (typeof cap.registerPlugin === 'function') {
-      try { return cap.registerPlugin('PushNotifications'); } catch { return null; }
-    }
-    return null;
-  }
-  let pushInitDone = false;
-  let pushTokenValue = '';
-  function pushEnabled() { return prefs.alerts && prefs.weatherNotify; }
-  async function reportPushToken(tok) {
-    if (!tok || !currentToken) return;
-    pushTokenValue = tok;
-    try { localStorage.setItem('weather_push_token_v1', tok); } catch { /* ignore */ }
-    try { await api('/api/push/register', { method: 'POST', body: JSON.stringify({ token: tok, deviceId }) }); } catch { /* relay without push support */ }
-  }
-  async function unregisterPush() {
-    const plugin = pushPlugin();
-    let tok = pushTokenValue;
-    if (!tok) { try { tok = localStorage.getItem('weather_push_token_v1') || ''; } catch { tok = ''; } }
-    if (tok && currentToken) { try { await api('/api/push/unregister', { method: 'POST', body: JSON.stringify({ token: tok }) }); } catch { /* ignore */ } }
-    if (plugin && typeof plugin.unregister === 'function') { try { await plugin.unregister(); } catch { /* ignore */ } }
-  }
-  async function registerForPush(force) {
-    if (!NATIVE_APP || !pushEnabled()) return;
-    const plugin = pushPlugin();
-    if (!plugin || typeof plugin.register !== 'function') return;
-    try {
-      const ln = localNotificationPlugin();
-      if (ln) ensureNotifyChannel(ln); // so FCM can post to 'weather-alerts'
-    } catch { /* ignore */ }
-    if (!pushInitDone && typeof plugin.addListener === 'function') {
-      pushInitDone = true;
-      try { plugin.addListener('registration', (tok) => { reportPushToken(tok && tok.value); }); } catch { /* ignore */ }
-      try { plugin.addListener('registrationError', () => { /* no google-services.json yet */ }); } catch { /* ignore */ }
-      try {
-        plugin.addListener('pushNotificationReceived', (n) => {
-          const mid = Number(n && n.data && n.data.msgId);
-          if (mid && rendered.has(mid)) return; // already shown via WS/poll
-          if (chatOpen) fetchMessages();
-        });
-      } catch { /* ignore */ }
-      try {
-        plugin.addListener('pushNotificationActionPerformed', () => {
-          if (chatOpen) { fetchMessages(); renderMessages(true); }
-        });
-      } catch { /* ignore */ }
-    }
-    try {
-      if (typeof plugin.checkPermissions === 'function') {
-        let st = await plugin.checkPermissions();
-        if (!st || st.receive !== 'granted') {
-          if (!force) return;
-          if (typeof plugin.requestPermissions === 'function') st = await plugin.requestPermissions();
-        }
-        if (!st || st.receive !== 'granted') return;
-      }
-      await plugin.register();
-    } catch { /* registration needs Firebase config; safe no-op */ }
-  }
-
-  // ---------------------------------------------------------------------------
   // In-chat search over decrypted messages (the rendered map).
   // ---------------------------------------------------------------------------
   const chatSearchEls = {
@@ -3795,8 +3723,8 @@
   });
   el.setAutoCover.addEventListener('change', () => { prefs.autoCover = el.setAutoCover.checked; savePrefs(); });
   el.setIdle.addEventListener('change', () => { prefs.idleSec = Number(el.setIdle.value); savePrefs(); resetIdleTimer(); });
-  el.enableAlerts.addEventListener('click', async () => { await requestAlertPermission(false); registerForPush(true); });
-  el.setWeatherNotify.addEventListener('change', () => { prefs.weatherNotify = el.setWeatherNotify.checked; savePrefs(); if (el.setWeatherNotify.checked) registerForPush(true); else unregisterPush(); });
+  el.enableAlerts.addEventListener('click', () => requestAlertPermission(false));
+  el.setWeatherNotify.addEventListener('change', () => { prefs.weatherNotify = el.setWeatherNotify.checked; savePrefs(); });
   el.testAlert.addEventListener('click', async () => { const okPerm = await requestAlertPermission(true); if (okPerm) { showWeatherAlert(Date.now() % 997); toast('Test weather alert sent'); } });
   el.setKeepDays.addEventListener('change', () => { prefs.keepDays = Number(el.setKeepDays.value); savePrefs(); });
   el.pruneBtn.addEventListener('click', async () => {
